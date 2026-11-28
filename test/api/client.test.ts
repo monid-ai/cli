@@ -210,8 +210,8 @@ describe('MonidAPI network failures', () => {
 
   it('never retries the paid run request and points to runs list', async () => {
     let calls = 0;
-    globalThis.fetch = (async () => {
-      calls++;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') calls++;
       throw failedFetch();
     }) as typeof fetch;
 
@@ -220,6 +220,61 @@ describe('MonidAPI network failures', () => {
     expect(calls).toBe(1);
     expect((err as MonidError).code).toBe('NETWORK_ERROR');
     expect((err as MonidError).message).toContain('monid runs list');
+  });
+
+  describe('run recovery lookup', () => {
+    const runItem = (runId: string, endpoint: string, createdAt: string) => ({
+      runId, provider: 'anyapi', endpoint, status: 'COMPLETED', createdAt,
+    });
+
+    /** POST /v1/run drops; GET /v1/runs answers with `items`. */
+    function dropPostListRuns(items: unknown[] | 'fail') {
+      const calls: string[] = [];
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method} ${new URL(url).pathname}`);
+        if (init?.method === 'POST') throw failedFetch();
+        if (items === 'fail') throw failedFetch();
+        return new Response(JSON.stringify({ items, cursor: null }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch;
+      return calls;
+    }
+
+    it('names the run the server created, without repeating the POST', async () => {
+      const now = new Date().toISOString();
+      const calls = dropPostListRuns([
+        runItem('run_new', '/reddit.post_comments', now),
+        runItem('run_other', '/twitter.search', now),
+        runItem('run_old', '/reddit.post_comments', '2020-01-01T00:00:00.000Z'),
+      ]);
+      const err = await new MonidAPI(fast).run('anyapi', '/reddit.post_comments', { q: 'x' })
+        .then(() => null, (e: unknown) => e) as MonidError;
+      expect(calls.filter((c) => c.startsWith('POST'))).toHaveLength(1);
+      expect(err.code).toBe('NETWORK_ERROR');
+      expect(err.candidateRunIds).toEqual(['run_new']);
+      expect(err.message).toContain('run_new');
+      expect(err.message).toContain('monid runs get -r run_new');
+      expect(err.message).not.toContain('run_other');
+      expect(err.message).not.toContain('run_old');
+    });
+
+    it('says no run was created when none matches', async () => {
+      dropPostListRuns([runItem('run_old', '/x', '2020-01-01T00:00:00.000Z')]);
+      const err = await new MonidAPI(fast).run('anyapi', '/x', { q: 'x' })
+        .then(() => null, (e: unknown) => e) as MonidError;
+      expect(err.candidateRunIds).toEqual([]);
+      expect(err.message).toContain('No run of anyapi /x was created');
+    });
+
+    it('keeps the original error when the lookup fails too', async () => {
+      dropPostListRuns('fail');
+      const err = await new MonidAPI(fast).run('anyapi', '/x', { q: 'x' })
+        .then(() => null, (e: unknown) => e) as MonidError;
+      expect(err.code).toBe('NETWORK_ERROR');
+      expect(err.candidateRunIds).toBeUndefined();
+      expect(err.message).toContain("Check 'monid runs list'");
+    });
   });
 
   /** Headers arrived, then the socket dropped while the body was streaming. */
@@ -251,8 +306,8 @@ describe('MonidAPI network failures', () => {
 
   it('does not retry a run whose body stream drops, and still names the cause', async () => {
     let calls = 0;
-    globalThis.fetch = (async () => {
-      calls++;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') calls++;
       return bodyDropResponse();
     }) as typeof fetch;
 
