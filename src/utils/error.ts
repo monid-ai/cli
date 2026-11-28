@@ -28,6 +28,11 @@ export class MonidError extends Error {
   retryAfterSec?: number;
   limitedOn?: string;
   topup?: TopupHints;
+  /**
+   * Runs that may have been created by a request that got no response
+   * (NETWORK_ERROR on POST /v1/run). Empty: none found when looked up.
+   */
+  candidateRunIds?: string[];
 
   constructor(
     code: string,
@@ -144,6 +149,7 @@ export function handleError(err: unknown, json: boolean = false): void {
     const out: Record<string, unknown> = { code, message };
     if (context.runId) out.runId = context.runId;
     if (context.status) out.status = context.status;
+    if (err instanceof MonidError && err.candidateRunIds) out.candidateRunIds = err.candidateRunIds;
     console.log(JSON.stringify({ error: out }, null, 2));
     process.exitCode = 1;
     return;

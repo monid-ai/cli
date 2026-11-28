@@ -57,6 +57,10 @@ export class MonidPublicAPI {
 /** Total attempts (first try included) for a safely repeatable request. */
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 250;
+/** How many recent runs to scan when a run request got no response. */
+const RECOVERY_LOOKUP_LIMIT = 20;
+/** Server and local clocks differ a little; accept runs this much "earlier". */
+const RECOVERY_CLOCK_SKEW_MS = 30_000;
 
 export class MonidAPI {
   private baseUrl: string;
@@ -231,7 +235,66 @@ export class MonidAPI {
     const reqBody: Record<string, unknown> = { provider, endpoint };
     if (Object.keys(input).length > 0) reqBody.input = input;
 
-    return this.request('POST', '/v1/run', reqBody, { acceptRunBody: true, label: `${provider} ${endpoint}` });
+    const startedAt = Date.now();
+    try {
+      return await this.request<RunResponse>('POST', '/v1/run', reqBody, {
+        acceptRunBody: true,
+        label: `${provider} ${endpoint}`,
+      });
+    } catch (err) {
+      // No response came back, so the server may or may not have created the
+      // (paid) run. Never repeat the POST; look for the run read-only instead,
+      // so the user does not have to work out by hand whether it exists.
+      if (err instanceof MonidError && err.code === 'NETWORK_ERROR') {
+        throw await this.explainAmbiguousRun(err, provider, endpoint, startedAt);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * After a POST /v1/run that got no response: list recent runs (a read, so
+   * it is retried) and append to the error which runs of this endpoint were
+   * created since the request was sent. If the lookup itself fails the
+   * original error is returned unchanged.
+   */
+  private async explainAmbiguousRun(
+    err: MonidError,
+    provider: string,
+    endpoint: string,
+    startedAt: number,
+  ): Promise<MonidError> {
+    let items: RunsListResponse['items'];
+    try {
+      items = (await this.listRuns(RECOVERY_LOOKUP_LIMIT)).items;
+    } catch {
+      return err;
+    }
+    const norm = (e: string) => e.replace(/^\/+/, '');
+    const since = startedAt - RECOVERY_CLOCK_SKEW_MS;
+    const candidates = items
+      .filter((r) => r.provider === provider && norm(r.endpoint) === norm(endpoint))
+      .filter((r) => {
+        const t = Date.parse(r.createdAt);
+        return Number.isFinite(t) && t >= since;
+      });
+
+    const out = new MonidError(
+      err.code,
+      candidates.length > 0
+        ? `${err.message}\n  A run of ${provider} ${endpoint} was created since this request was sent, ` +
+          'so it was most likely received. Do not run it again until you have checked:\n' +
+          candidates
+            .map((r) => `    ${r.runId}  ${r.status}  ${r.createdAt}  (monid runs get -r ${r.runId})`)
+            .join('\n')
+        : `${err.message}\n  No run of ${provider} ${endpoint} was created since this request was sent ` +
+          '(checked just now), so it most likely never reached the server. A request still in flight ' +
+          "could appear a moment later: check 'monid runs list' once more before running it again.",
+      err.statusCode,
+    );
+    out.candidateRunIds = candidates.map((r) => r.runId);
+    (out as Error & { cause?: unknown }).cause = (err as Error & { cause?: unknown }).cause;
+    return out;
   }
 
   async getRun(runId: string): Promise<RunDetailResponse> {
