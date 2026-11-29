@@ -375,6 +375,14 @@ describe('MonidAPI rate limiting (429)', () => {
     expect(err.statusCode).toBe(429);
     expect(err.retryAfterSec).toBe(37);
     expect(err.limitedOn).toBe('tinyfish /search');
+    expect(err.rateLimit).toEqual({ limit: '60', remaining: '0', reset: '37' });
+  });
+
+  it('passes a scope header through and has no rateLimit without any', async () => {
+    stub429({ 'Retry-After': '5', 'X-RateLimit-Scope': 'workspace' });
+    expect((await caught(api.discover('x')))!.rateLimit).toEqual({ scope: 'workspace' });
+    stub429({ 'Retry-After': '5' });
+    expect((await caught(api.discover('x')))!.rateLimit).toBeUndefined();
   });
 
   it('labels discover / inspect by command, other calls by route', async () => {

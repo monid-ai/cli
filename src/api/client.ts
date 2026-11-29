@@ -177,6 +177,7 @@ export class MonidAPI {
       throw new MonidError(code, message, res.status, {
         retryAfterSec: retryAfterSeconds(res.headers.get('retry-after')),
         limitedOn: opts?.label ?? defaultLabel(method, path),
+        rateLimit: rateLimitHeaders(res.headers),
         topup: data?.topup,
       });
     }
@@ -421,6 +422,20 @@ export function retryAfterSeconds(v: string | null, now: number = Date.now()): n
   const at = Date.parse(v);
   if (Number.isNaN(at)) return undefined;
   return Math.max(0, Math.ceil((at - now) / 1000));
+}
+
+/**
+ * The rate-limit headers of a response (`RateLimit-Limit`, `RateLimit-Reset`,
+ * `X-RateLimit-Scope`, ...), keyed by the suffix in lower case. Undefined when
+ * there are none. `Retry-After` is handled by `retryAfterSeconds`.
+ */
+export function rateLimitHeaders(headers: Headers): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  headers.forEach((value, name) => {
+    const m = /^(?:x-)?ratelimit-(.+)$/i.exec(name);
+    if (m) out[m[1].toLowerCase()] = value;
+  });
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** `GET /v1/runs/abc?x=1` → `GET /v1/runs/abc` */
