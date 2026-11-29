@@ -158,6 +158,8 @@ Most commands accept `-j/--json` for machine-readable JSON output.
 
 ## Workflow
 
+**On Windows Git Bash, set `export MSYS_NO_PATHCONV=1` once at the start of the session, before any command below.** Git Bash rewrites any argument that starts with `/` into a Windows path, so `-e /web/scrape/markdown` and `-o /tmp/out.json` arrive mangled (`inspect`/`run` then fail with "Endpoint not found"). Every `-e` value starts with `/`, so this affects nearly every command. If `monid` then fails with `Cannot find module C:\c\Users\…`, run the installed script directly instead: `node "$(npm root -g)/@monid-ai/cli/dist/index.js" <args>`. See [Troubleshooting](#troubleshooting).
+
 The standard workflow is: generate session ID → discover → inspect → run → poll → (check balance).
 
 ```bash
@@ -542,7 +544,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **"Polling timed out after Ns"** — `--wait` ran out of time; the run is still going. The error shows the run ID; continue with `monid runs get -r <runId>`.
 
-**"Endpoint not found" on Windows Git Bash** — Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
+**"Endpoint not found" on Windows Git Bash** — (set `MSYS_NO_PATHCONV=1` up front, see [Workflow](#workflow)) Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
 
 **"Feedback is not available for this workspace yet."** — `monid feedback` isn't enabled for this workspace. Don't retry; continue without it.
 
