@@ -577,10 +577,27 @@ export function promoCodeLabel(kind: string, code: string): string {
   return kind === 'signup_credit' ? `Signup credit (${code})` : code;
 }
 
+/**
+ * Said wherever the list shows no signup credit. The list is not proof that
+ * the signup credit was never granted: a credit granted at signup can be
+ * missing from it, and only redeeming `MONID-SIGNUP` tells (it answers
+ * "already redeemed" when the workspace has it).
+ */
+export const SIGNUP_CREDIT_LIST_NOTE =
+  'No signup credit is listed, but the list can miss one granted at signup. ' +
+  'To check, run "monid wallet promo-codes redeem -c MONID-SIGNUP": "already redeemed" means this workspace already has it.';
+
+/** The `-j` output with {@link SIGNUP_CREDIT_LIST_NOTE} in `notes` when no signup credit is listed. */
+export function withSignupCreditNote(data: PromoCodesListResponse): PromoCodesListResponse {
+  if (data.items.some((p) => p.kind === 'signup_credit')) return data;
+  return { ...data, notes: [...(data.notes ?? []), SIGNUP_CREDIT_LIST_NOTE] };
+}
+
 export function formatPromoCodesList(data: PromoCodesListResponse): void {
   console.log();
   if (data.items.length === 0) {
-    console.log(chalk.gray('  No promo codes redeemed yet (no signup credit either).'));
+    console.log(chalk.gray('  No promo codes listed for this workspace.'));
+    console.log(chalk.gray(`  ${SIGNUP_CREDIT_LIST_NOTE}`));
     console.log();
     return;
   }
@@ -592,7 +609,7 @@ export function formatPromoCodesList(data: PromoCodesListResponse): void {
   ]);
   renderTable(headers, rows);
   if (!data.items.some((p) => p.kind === 'signup_credit')) {
-    console.log(chalk.gray('  No signup credit on this workspace yet.'));
+    console.log(chalk.gray(`  ${SIGNUP_CREDIT_LIST_NOTE}`));
   }
   if (data.cursor) {
     console.log(chalk.gray(`More results available. Use --cursor ${data.cursor}`));
