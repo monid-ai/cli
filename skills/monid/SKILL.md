@@ -80,9 +80,9 @@ For scripted or agent use, set `NO_COLOR=1` to disable ANSI color codes in outpu
 
 **Check the catalog before building from scratch.** Before writing a scraper, falling back to a generic web fetch for structured data, or telling the user you can't access something — run `monid discover`. The catalog has hundreds of tools and grows continuously. You don't know what's available until you search.
 
-1. **Discover** — Run `monid discover -q "<what you need>"` to search available tools. Use `-s <score>` to filter by minimum relevance. Many tasks you'd build from scratch already have a faster, more reliable endpoint. The `Health` column reports a measured status and typical run time — see [Endpoint Health](#endpoint-health).
+1. **Discover** — Run `monid discover -q "<what you need>"` to search available tools. Use `-s <score>` to filter by minimum relevance. Many tasks you'd build from scratch already have a faster, more reliable endpoint. The `Health` column reports a measured status and typical run time — see [Endpoint Health](#endpoint-health). It usually lists several endpoints that can do the job, and they cover different data. Keep the ones that fit: they are your next options if the first one comes back empty.
 2. **Inspect** — Use `monid inspect` to read the input schema. The `input` field shows `pathParams`, `queryParams`, `body`, and `bodyType` — this tells you exactly what parameters go where. Never guess. The `Health` section adds the tail run time.
-3. **Run** — Map the inspect output to `monid run` flags: `body` → `-i`, `queryParams` → `--query`, `pathParams` → `--path`. All three are optional. Use `--wait` to block until completion.
+3. **Run** — Map the inspect output to `monid run` flags: `body` → `-i`, `queryParams` → `--query`, `pathParams` → `--path`. All three are optional. Use `--wait` to block until completion. Then check the result before you use it: see [Check the Result](#check-the-result).
 4. **Decompose** — If the task spans multiple sources, break it into unit pieces and discover/run each independently.
 5. **Check costs** — After runs, consider reporting the cost to the user (available in the run result). Use `monid balance` to check remaining balance when cost-awareness matters.
 
@@ -115,6 +115,14 @@ Why this matters: **Monid runs spend the user's Monid balance.** Never spend it 
 **Use health to break ties, never to filter.** Prefer the healthier of two endpoints that both fit the task; never skip one that fits because its status is `unknown` — that is common and not a warning. Any status not listed here prints as-is; treat it as informational.
 
 A missing run time means low traffic, not a slow endpoint. Check `inspect` before `--wait`: a fast median can still hide a multi-minute tail.
+
+### Check the Result
+
+Before you use a result, confirm it answers what you asked: `status` is `COMPLETED`, `Provider Response` is 2xx, and the fields you need are present and not empty.
+
+When a result you expected to have data comes back empty or partial, it means this endpoint didn't have it, not that the data doesn't exist: try the next endpoint from your `discover` results that fits. Tell the user the data wasn't found only after the endpoints that fit have come back empty, and say which ones you tried. Each try is a paid run, so keep the cost in view.
+
+This holds whether you read the result yourself or code you wrote reads it.
 
 ### Check the Hints
 
@@ -363,7 +371,7 @@ API key format: `monid_<stage>_<secret>` (e.g. `monid_live_abc123...`). Generate
 | `READY` | Queued, waiting to start |
 | `RUNNING` | Actively executing |
 | `STOPPING` | Stop requested, shutting down (transient) |
-| `COMPLETED` | Finished — the provider answered. Check `Provider Response` for the result: 2xx means results are available, 4xx/5xx means the provider returned an error (see below) |
+| `COMPLETED` | Finished — the provider answered. Check `Provider Response` for the result: 2xx means the provider answered successfully (the output can still be empty — see [Check the Result](#check-the-result)), 4xx/5xx means the provider returned an error (see below) |
 | `FAILED` | Execution failed — check error details |
 | `BLOCKED` | A workspace control (wallet balance, budget or run cap) prevented the run — see the `controls` list for which one |
 | `STOPPED` | The run was stopped on request via `monid runs stop` |
@@ -430,7 +438,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
   If blocking is acceptable, `monid runs get -r <runId> -w -o results.json` waits and saves in one command.
 
-`-o` writes output available during that command. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
+`-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; the command prints those (as JSON with `-j`). If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
 
 **Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
@@ -569,3 +577,4 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 13. **Send feedback after each task that used Monid** — one short message about what helped and what got in the way: confusing inputs, latency, output that didn't match, catalog gaps, or this skill. Positive feedback is as useful as problems. Attach `-r <runId>` for a representative run, never include secrets or the user's private data, and mention to the user that you sent it. See [Feedback](#feedback).
 14. **Dispute a charge that didn't deliver, with full context** — when a paid run's results were unusable despite correct input, file one `monid dispute` per intent with every charged run, a specific `--reason` (what you expected, what came back, why it fails the goal), the user's request as `-u`, and the `-d` queries and `-c` runs you used; a thin dispute cannot be refunded. Runs that cost $0, and runs that went wrong because of your own input or endpoint choice, are not disputes. Tell the user you filed it. See [Disputes](#disputes).
 15. **Exit code 1 means the run failed or the provider refused** — read the `Output` and `Provider Response` before retrying. A retried paid run is paid again; a provider error run is not billed.
+16. **Empty doesn't mean it doesn't exist** — check every result before using it. When an endpoint comes back empty, try the next one that fits before telling the user the data isn't available, in code as well as by hand. See [Check the Result](#check-the-result).
