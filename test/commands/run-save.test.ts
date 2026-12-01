@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Command } from '@cliffy/command';
 import { runCommand } from '../../src/commands/run.js';
 import { runsCommand } from '../../src/commands/runs/index.js';
@@ -148,7 +148,7 @@ describe('monid run --save', () => {
         const withSave = await monid([...RUN, '--save', savePath, ...mode]);
 
         expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(body, null, 2));
-        expect(existsSync(`${savePath}.part`)).toBe(false);
+        expect(readdirSync(dir).sort()).toEqual(['monid', basename(savePath)]); // no temp file left
         // The screen and the exit code (1 for the provider 4xx) are what they are without --save.
         expect(withSave).toBe(plain);
         expect(process.exitCode).toBe(exitCode);
@@ -202,6 +202,22 @@ describe('--save next to -o', () => {
     expect(readFileSync(outputPath, 'utf-8')).toBe(downloaded);
     expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(body, null, 2));
     expect(requests).toEqual(['POST /v1/run', envelope.download_link]);
+  });
+
+  it("keeps the run when --save is the name of -o's download temp file", async () => {
+    const outputPath = join(dir, 'body.json');
+    const savePart = `${outputPath}.part`;
+    const body = completed(200, { output: { data: envelope } });
+    const downloaded = JSON.stringify({ rows: [1, 2, 3] });
+    replies['POST /v1/run'] = { status: 200, body };
+    replies[envelope.download_link] = { status: 200, body: downloaded };
+
+    await monid([...RUN, '--save', savePart, '-o', outputPath, '-j']);
+
+    expect(readFileSync(savePart, 'utf-8')).toBe(JSON.stringify(body, null, 2));
+    expect(readFileSync(outputPath, 'utf-8')).toBe(downloaded);
+    expect(readdirSync(dir).sort()).toEqual(['body.json', 'body.json.part', 'monid']); // no temp file left
+    expect(process.exitCode).toBe(0);
   });
 });
 
@@ -289,32 +305,25 @@ describe('a --save file that cannot be written', () => {
     expect(process.exitCode ?? 0).toBe(0);
   });
 
-  it('leaves no .part file when the rename fails', async () => {
-    mkdirSync(savePath); // a directory where the file should go
+  it('reports a failed rename in both modes and leaves no temp file', async () => {
+    mkdirSync(savePath); // the temp file is written, then renaming it onto a directory fails
     replies['POST /v1/run'] = { status: 200, body: completed(200) };
-
-    const out = JSON.parse(await monid([...RUN, '--save', savePath, '-j']));
-
-    expect(out.saveError.path).toBe(savePath);
-    expect(existsSync(`${savePath}.part`)).toBe(false);
-    expect(process.exitCode).toBe(1);
-  });
-
-  it('reports the write error when the .part file cannot be removed either', async () => {
-    mkdirSync(`${savePath}.part`); // writing it fails, and so does removing it
-    replies['POST /v1/run'] = { status: 200, body: completed(200) };
-    const writeError = `EISDIR: illegal operation on a directory, open '${savePath}.part'`;
+    const renameError = 'EISDIR: illegal operation on a directory, rename ';
 
     const out = JSON.parse(await monid([...RUN, '--save', savePath, '-j']));
 
     expect(out.runId).toBe(RUN_ID);
-    expect(out.saveError).toEqual({ path: savePath, message: writeError });
+    expect(out.saveError.path).toBe(savePath);
+    expect(out.saveError.message).toStartWith(renameError);
+    expect(out.saveError.message).toEndWith(` -> '${savePath}'`);
     expect(process.exitCode).toBe(1);
 
     const human = await monid([...RUN, '--save', savePath]);
 
-    expect(human).toContain(`Couldn't write the --save file ${savePath} (${writeError}).`);
+    expect(human).toContain(`Couldn't write the --save file ${savePath} (${renameError}`);
+    expect(human).toContain(` -> '${savePath}').`);
     expect(process.exitCode).toBe(1);
+    expect(readdirSync(dir).sort()).toEqual(['monid', basename(savePath)]);
   });
 });
 

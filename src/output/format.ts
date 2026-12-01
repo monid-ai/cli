@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createWriteStream, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -356,6 +357,15 @@ export class OutputDownloadError extends Error {}
 /** Generous: a body can be tens of MB. A hung download must not hang the CLI. */
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 
+/**
+ * A temp file next to `path`, so the final rename stays on one filesystem,
+ * and unique to this write: a shared `${path}.part` let `-o`'s download
+ * consume a `--save` file of that name, and two writers clobber each other.
+ */
+function uniquePartPath(path: string): string {
+  return `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
+}
+
 /** Write the output to `path`: the body itself, downloaded when it overflowed. */
 async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<void> {
   const link = findOverflowLink(output);
@@ -363,7 +373,7 @@ async function saveRunOutput(output: Record<string, unknown>, path: string): Pro
     writeFileSync(path, JSON.stringify(output, null, 2));
     return;
   }
-  const part = `${path}.part`;
+  const part = uniquePartPath(path);
   try {
     // Plain fetch, not the API client: the link is its own credential and
     // the API key must not leave the API host.
@@ -440,13 +450,13 @@ export function saveRun<T extends object>(
   path: string,
   json?: boolean,
 ): T | (T & { saveError: { path: string; message: string } }) {
-  const part = `${path}.part`;
+  const part = uniquePartPath(path);
   try {
     writeFileSync(part, JSON.stringify(doc, null, 2));
     renameSync(part, path);
     return doc;
   } catch (err) {
-    // Best effort: a .part that can't be removed (a directory) must not hide the write error.
+    // Best effort: a .part that can't be removed (e.g. locked on Windows) must not hide the write error.
     try { rmSync(part, { force: true }); } catch {}
     process.exitCode = 1;
     const message = err instanceof Error ? err.message : String(err);
