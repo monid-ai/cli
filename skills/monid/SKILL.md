@@ -265,8 +265,8 @@ monid run -p apify -e /harvestapi/linkedin-post-search \
 # -> Run ID: 01HLINK...
 
 # Poll both runs independently
-monid runs get -r 01HTWIT... -o twitter_ai.json
-monid runs get -r 01HLINK... -o linkedin_ai.json
+monid runs get -r 01HTWIT... -w -o twitter_ai.json
+monid runs get -r 01HLINK... -w -o linkedin_ai.json
 
 # Now analyze and compare the two result files
 ```
