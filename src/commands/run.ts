@@ -5,7 +5,7 @@ import { MonidAPI } from '../api/client.js';
 import { ConfigManager } from '../config/manager.js';
 import { handleError, MonidError, withRunContext } from '../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
-import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints } from '../output/format.js';
+import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun } from '../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -31,10 +31,11 @@ export const runCommand = new Command()
   .option('--query <query:string>', 'Query parameters JSON string.')
   .option('--path <path:string>', 'Path parameters JSON string.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
-  .option('-o, --output <output:string>', 'Write output to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file.')
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {
-    const { provider, endpoint, json, wait, output } = options;
+    const { provider, endpoint, json, wait, output, save } = options;
     const input = options.input as string | undefined;
     const inputFile = options.inputFile as string | undefined;
     const queryRaw = options.query as string | undefined;
@@ -43,6 +44,9 @@ export const runCommand = new Command()
     // Set as soon as the server has created a run, so a later failure
     // (a poll error, a --wait timeout) can still say which run to resume.
     let createdRun: { runId: string; status?: string } | undefined;
+    // Set once --save holds the run: a later failure (in human mode, -o's
+    // own write throws) must not replace it with the error.
+    let savedRun = false;
 
     try {
       const config = new ConfigManager();
@@ -108,7 +112,8 @@ export const runCommand = new Command()
         // Default: fire and return the run ID (only if not already complete)
         const updateInfo = await config.getUpdateInfo();
         if (json) {
-          const saved = output ? await writeRunOutputJson(runRes, output) : runRes;
+          const doc = save ? saveRun(runRes, save, true) : runRes;
+          const saved = output ? await writeRunOutputJson(doc, output) : doc;
           const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
           console.log(JSON.stringify(out, null, 2));
         } else {
@@ -126,6 +131,8 @@ export const runCommand = new Command()
           formatHints(runRes.hints ?? runRes.usage);
           if (updateInfo) printUpdateNotice(updateInfo);
         }
+        if (save && !json) saveRun(runRes, save);
+        savedRun = true;
         if (output && !json) {
           await writeRunOutput(runRes, output);
           if (!resolveOutput(runRes)) {
@@ -171,7 +178,8 @@ export const runCommand = new Command()
       const refused = (result.providerResponse?.httpStatus ?? 0) >= 400;
 
       if (json) {
-        const saved = output ? await writeRunOutputJson(result, output) : result;
+        const doc = save ? saveRun(result, save, true) : result;
+        const saved = output ? await writeRunOutputJson(doc, output) : doc;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -193,7 +201,9 @@ export const runCommand = new Command()
         formatRunDetail(result);
       }
 
-      // Write output to file if requested (JSON mode wrote it above)
+      // Write the --save and -o files if requested (JSON mode wrote them above)
+      if (save && !json) saveRun(result, save);
+      savedRun = true;
       if (output && !json) await writeRunOutput(result, output);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
@@ -225,6 +235,6 @@ export const runCommand = new Command()
             : createdRun.status;
         err = withRunContext(err, { runId: createdRun.runId, status });
       }
-      handleError(err, json);
+      handleError(err, json, savedRun ? undefined : save);
     }
   });
