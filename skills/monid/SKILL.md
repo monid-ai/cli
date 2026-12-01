@@ -120,7 +120,7 @@ A missing run time means low traffic, not a slow endpoint. Check `inspect` befor
 
 Before you use a result, confirm it answers what you asked: `status` is `COMPLETED`, `Provider Response` is 2xx, and the fields you need are present and not empty.
 
-When a result you expected to have data comes back empty or partial, it means this endpoint didn't have it, not that the data doesn't exist: try the next endpoint from your `discover` results that fits. Tell the user the data wasn't found only after the endpoints that fit have come back empty, and say which ones you tried. Each try is a paid run, so keep the cost in view.
+When a result you expected to have data comes back empty or partial, it means this endpoint didn't have it, not that the data doesn't exist: try the next endpoint from your `discover` results that fits. An endpoint's alternatives (its indented rows) don't count: they call the same endpoint and come back empty too. Tell the user the data wasn't found only after the endpoints that fit have come back empty, and say which ones you tried. Each try is a paid run, so keep the cost in view.
 
 This holds whether you read the result yourself or code you wrote reads it.
 
@@ -143,16 +143,16 @@ mrscraper /promo/amazon/product  $0.025/call  [50% off] Scrape an Amazon product
 | `[50% off]` or another label (tag `promotion`) | A lower price for a limited time, with its own rate limits. The limits text says when it ends ("Through 2026-11-30"). |
 | `Regular price` | The normal endpoint: normal price, no offer limits. |
 
-**An alternative is the same endpoint**: same provider, same input, same output. It ranks exactly as high as the row above it — it is not a weaker match. Choose between them on price and limits only:
+**An alternative is the same endpoint**: same provider, same output, and not a weaker match. Its input is usually the same too, but an offer can accept less (fewer fields, a smaller size), so `monid inspect` the version you pick before running it. Choose between them on price and limits:
 
 1. **Estimate the volume** of calls the task needs.
 2. **Read the limits and limitations** — rate limits ("30/min, 500/hour per workspace") and any stated restriction ("Turbo voice only", "up to 1,000 characters per run", "may answer 429").
 3. **Prefer the cheapest version whose limits and limitations fit the task.** A free tier or promotion is the right choice for a handful of calls; take the regular endpoint for bulk work, for anything a limitation rules out, or once the offer's limit is reached.
 4. **Switching to a paid version spends money** — from $0 to a regular price needs the same spending permission as any run.
 
-When a run on an offer is **rate limited**, run `monid inspect` on it: the **Offer** section names the regular endpoint and the **Alternatives** section lists the other versions. Switch to one when the cost is acceptable instead of waiting out the limit.
+When a run on an offer is **rate limited**, run `monid inspect` on it: the **Offer** section names the regular endpoint. A promotion also shows the regular price there; for a free tier, `monid inspect` the regular endpoint to see its price. Switch to it when the cost is acceptable instead of waiting out the limit.
 
-`inspect` shows the same facts: an **Offer** section on a free tier or promotion (label, limits, regular endpoint, regular price) and an **Alternatives** section listing the other versions. With `-j`, discover results carry `alternatives` (each `{ endpoint, label, tags, price, limits }`), and a result that is itself an offer carries `label` and `limits`; inspect carries `offer` and `alternatives`.
+`inspect` shows the same facts: an **Offer** section on a free tier or promotion (label, limits, regular endpoint; a promotion also shows the regular price) and an **Alternatives** section listing the other versions (on an offer, only its other offers: the regular endpoint is in the Offer section). With `-j`, discover results carry `alternatives` (each `{ endpoint, label, tags, price, limits }`), and a result that is itself an offer carries `label` and `limits`; inspect carries `offer` and `alternatives`.
 
 ### Tags
 
@@ -585,7 +585,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **Run status FAILED** — Check error details with `monid runs get -r <runId>`. Common causes: invalid input parameters (re-inspect the endpoint), the provider's own rate limits (retry later), or request scope too large (reduce item count).
 
-**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer, `monid inspect` lists its other versions — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
+**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer, `monid inspect` names its regular endpoint — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
 
 **Run status BLOCKED** — A workspace control stopped the run before it executed: not enough wallet balance, a budget, or a run cap. Inspect the `controls` array in `monid runs get -r <runId>` to see which control triggered. Retrying as-is will block again until it is resolved — for the wallet, `monid topup -a <amount>` (at least the top-up minimum, currently $5) prints an `Open to pay` link for the user, or, if the key can't create one, a dashboard wallet link to send them to instead; rerun only once the user has paid. For a budget or run cap, the user can raise it on the dashboard (https://app.monid.ai), or wait for a budget window to reset.
 
