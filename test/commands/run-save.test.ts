@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { Command } from '@cliffy/command';
@@ -167,6 +167,21 @@ describe('monid run --save', () => {
 
     expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(body, null, 2));
     expect(requests).toEqual(['POST /v1/run']);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps an owner-only file owner-only when saving over it', async () => {
+    writeFileSync(savePath, '{"stale": true}');
+    chmodSync(savePath, 0o600);
+    replies['POST /v1/run'] = { status: 200, body: completed(200) };
+    const umask = process.umask(0o022); // the usual default, which left a new file 0644
+    try {
+      await monid([...RUN, '--save', savePath]);
+    } finally {
+      process.umask(umask);
+    }
+
+    expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(completed(200), null, 2));
+    expect(statSync(savePath).mode & 0o777).toBe(0o600);
   });
 });
 

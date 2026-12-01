@@ -452,7 +452,7 @@ export function saveRun<T extends object>(
 ): T | (T & { saveError: { path: string; message: string } }) {
   const part = uniquePartPath(path);
   try {
-    writeFileSync(part, JSON.stringify(doc, null, 2));
+    writeFileSync(part, JSON.stringify(doc, null, 2), { mode: 0o600 });
     renameSync(part, path);
     return doc;
   } catch (err) {
