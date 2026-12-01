@@ -428,6 +428,33 @@ export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'prov
   }
 }
 
+/**
+ * `--save`: write `doc` to `path` as given: the run document the API sent,
+ * or the `{ error }` --json prints for a failed call. Written to a `.part`
+ * file and renamed, like the overflow download, so a script never reads half
+ * a file. A failed write exits 1; in JSON mode it comes back as `saveError`
+ * (like `outputError`), else it prints one warning line.
+ */
+export function saveRun<T extends object>(
+  doc: T,
+  path: string,
+  json?: boolean,
+): T | (T & { saveError: { path: string; message: string } }) {
+  const part = `${path}.part`;
+  try {
+    writeFileSync(part, JSON.stringify(doc, null, 2));
+    renameSync(part, path);
+    return doc;
+  } catch (err) {
+    rmSync(part, { force: true });
+    process.exitCode = 1;
+    const message = err instanceof Error ? err.message : String(err);
+    if (json) return { ...doc, saveError: { path, message } };
+    console.log(chalk.yellow(`Couldn't write the --save file ${path} (${message}).`));
+    return doc;
+  }
+}
+
 export function formatRunDetail(data: RunDetailResponse): void {
   console.log();
   console.log(chalk.bold('Run Details'));

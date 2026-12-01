@@ -3,7 +3,7 @@ import { MonidAPI } from '../../api/client.js';
 import { ConfigManager } from '../../config/manager.js';
 import { handleError, MonidError, withRunContext } from '../../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../../utils/update-check.js';
-import { formatRunDetail, writeRunOutput, writeRunOutputJson } from '../../output/format.js';
+import { formatRunDetail, writeRunOutput, writeRunOutputJson, saveRun } from '../../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -22,8 +22,9 @@ export const runsGetCommand = new Command()
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
   .option('-o, --output <output:string>', 'Write output to a file.')
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
-  .action(async ({ runId: runIdOption, wait, json, output }, runIdArg) => {
+  .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
     let runId: string | undefined;
     try {
       const id = resolveRunId(runIdArg, runIdOption);
@@ -66,7 +67,8 @@ export const runsGetCommand = new Command()
       const updateInfo = await config.getUpdateInfo();
 
       if (json) {
-        const saved = output ? await writeRunOutputJson(result, output) : result;
+        const doc = save ? saveRun(result, save, true) : result;
+        const saved = output ? await writeRunOutputJson(doc, output) : doc;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -86,7 +88,8 @@ export const runsGetCommand = new Command()
         formatRunDetail(result);
       }
 
-      // Write output to file if requested (JSON mode wrote it above)
+      // Write the --save and -o files if requested (JSON mode wrote them above)
+      if (save && !json) saveRun(result, save);
       if (output && !json) await writeRunOutput(result, output);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
