@@ -16,8 +16,8 @@ let dir: string;
 let savePath: string;
 let logs: Mock<typeof console.log>;
 
-/** What the stubbed network answers, keyed by `METHOD /path` (or a download URL). */
-let replies: Record<string, { status: number; body: unknown; headers?: Record<string, string> }>;
+/** What the stubbed network answers, keyed by `METHOD /path` (or a download URL); an Error is thrown like a dropped connection. */
+let replies: Record<string, { status: number; body: unknown; headers?: Record<string, string> } | Error>;
 /** Every request the command made, in order, keyed like `replies`. */
 let requests: string[];
 
@@ -93,6 +93,7 @@ beforeEach(() => {
     requests.push(key);
     const reply = replies[key];
     if (!reply) throw new Error(`Unexpected request: ${key}`);
+    if (reply instanceof Error) throw reply;
     const body = typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body);
     return new Response(body, { status: reply.status, headers: reply.headers });
   }) as typeof fetch;
@@ -296,6 +297,125 @@ describe('a --save file that cannot be written', () => {
 
     expect(out.saveError.path).toBe(savePath);
     expect(existsSync(`${savePath}.part`)).toBe(false);
+    expect(process.exitCode).toBe(1);
+  });
+});
+
+describe('a failed call writes its error to --save', () => {
+  // The API's 429 envelope, as the client tests send it.
+  const rateLimited = {
+    status: 429,
+    body: { code: 429, message: 'Rate limited. Retry after 37s.', errorCode: 'RATE_LIMITED' },
+    headers: { 'Retry-After': '37' },
+  };
+  const rateLimitedDoc = {
+    error: { code: 'RATE_LIMITED', message: 'Rate limited on contactout /v1/email/verify. Retry after 37s.' },
+  };
+
+  it('saves the same { error } document --json prints', async () => {
+    replies['POST /v1/run'] = rateLimited;
+
+    const out = await monid([...RUN, '--save', savePath, '-j']);
+
+    expect(readFileSync(savePath, 'utf-8')).toBe(out);
+    expect(JSON.parse(out)).toEqual(rateLimitedDoc);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('saves it in human mode too', async () => {
+    replies['POST /v1/run'] = rateLimited;
+
+    const out = await monid([...RUN, '--save', savePath]);
+
+    expect(JSON.parse(readFileSync(savePath, 'utf-8'))).toEqual(rateLimitedDoc);
+    expect(out).toBe(''); // the error itself goes to stderr, as without --save
+    expect(process.exitCode).toBe(1);
+  });
+
+  const failures = [
+    {
+      name: 'a dropped connection after the run request was sent',
+      args: RUN,
+      setup: () => { replies['POST /v1/run'] = new TypeError('fetch failed'); },
+      error: { code: 'NETWORK_ERROR' },
+    },
+    {
+      name: 'a --wait timeout, naming the run and its status',
+      args: [...RUN, '-w', '1'],
+      setup: () => {
+        replies['POST /v1/run'] = { status: 202, body: { ...completed(200), status: 'RUNNING', providerResponse: undefined } };
+        replies[`GET /v1/runs/${RUN_ID}`] = { status: 200, body: { ...completed(200), status: 'RUNNING', providerResponse: undefined } };
+      },
+      error: { code: 'POLL_TIMEOUT', runId: RUN_ID, status: 'RUNNING' },
+    },
+    {
+      name: 'runs get of an unknown run',
+      args: ['runs', 'get', '-r', 'run-unknown'],
+      setup: () => { replies['GET /v1/runs/run-unknown'] = { status: 404, body: { code: 404, message: 'Run not found' } }; },
+      error: { code: 'NOT_FOUND' },
+    },
+    {
+      name: 'input the CLI rejects before any request',
+      args: [...RUN, '-i', '{not json'],
+      setup: () => {},
+      error: { code: 'UNKNOWN' },
+    },
+  ];
+
+  for (const { name, args, setup, error } of failures) {
+    it(`replaces an earlier call's run with ${name}`, async () => {
+      replies['POST /v1/run'] = { status: 200, body: completed(200) };
+      await monid([...RUN, '--save', savePath]);
+      expect(JSON.parse(readFileSync(savePath, 'utf-8')).runId).toBe(RUN_ID);
+
+      setup();
+      const out = await monid([...args, '--save', savePath, '-j']);
+
+      expect(readFileSync(savePath, 'utf-8')).toBe(out);
+      expect(JSON.parse(out).error).toMatchObject(error);
+      expect(process.exitCode).toBe(1);
+    });
+  }
+
+  const finished = completed(200, { output: { email: 'a@b.co' } });
+  // A run still going can already carry provider data (the shape the -o suite covers).
+  const running = { ...completed(200), status: 'RUNNING', providerResponse: { httpStatus: 200, data: { email: 'a@b.co' } } };
+  for (const { name, args, body } of [
+    { name: 'run', args: RUN, body: finished },
+    { name: 'run without --wait', args: RUN, body: running },
+    { name: 'runs get', args: ['runs', 'get', '-r', RUN_ID], body: finished },
+  ]) {
+    it(`${name}: a failed -o write in human mode leaves the saved run in place`, async () => {
+      replies['POST /v1/run'] = { status: 200, body };
+      replies[`GET /v1/runs/${RUN_ID}`] = { status: 200, body };
+
+      await monid([...args, '-o', join(dir, 'missing', 'body.json'), '--save', savePath]);
+
+      expect(process.exitCode).toBe(1); // -o's own failure, unchanged
+      expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(body, null, 2));
+    });
+  }
+
+  it('reports a failed error write as saveError next to the error (JSON mode)', async () => {
+    replies['POST /v1/run'] = rateLimited;
+    const missingPath = join(dir, 'missing', 'run.json');
+
+    const out = JSON.parse(await monid([...RUN, '--save', missingPath, '-j']));
+
+    expect(out.error).toEqual(rateLimitedDoc.error);
+    expect(out.saveError.path).toBe(missingPath);
+    expect(out.saveError.message).toContain('ENOENT');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('prints one warning for a failed error write (human mode)', async () => {
+    replies['POST /v1/run'] = rateLimited;
+    const missingPath = join(dir, 'missing', 'run.json');
+
+    const out = await monid([...RUN, '--save', missingPath]);
+
+    expect(out.split('\n')).toHaveLength(1);
+    expect(out).toContain(`Couldn't write the --save file ${missingPath} (ENOENT`);
     expect(process.exitCode).toBe(1);
   });
 });

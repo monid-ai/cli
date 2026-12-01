@@ -44,6 +44,9 @@ export const runCommand = new Command()
     // Set as soon as the server has created a run, so a later failure
     // (a poll error, a --wait timeout) can still say which run to resume.
     let createdRun: { runId: string; status?: string } | undefined;
+    // Set once --save holds the run: a later failure (in human mode, -o's
+    // own write throws) must not replace it with the error.
+    let savedRun = false;
 
     try {
       const config = new ConfigManager();
@@ -129,6 +132,7 @@ export const runCommand = new Command()
           if (updateInfo) printUpdateNotice(updateInfo);
         }
         if (save && !json) saveRun(runRes, save);
+        savedRun = true;
         if (output && !json) {
           await writeRunOutput(runRes, output);
           if (!resolveOutput(runRes)) {
@@ -199,6 +203,7 @@ export const runCommand = new Command()
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
       if (save && !json) saveRun(result, save);
+      savedRun = true;
       if (output && !json) await writeRunOutput(result, output);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
@@ -224,6 +229,6 @@ export const runCommand = new Command()
             : createdRun.status;
         err = withRunContext(err, { runId: createdRun.runId, status });
       }
-      handleError(err, json);
+      handleError(err, json, savedRun ? undefined : save);
     }
   });

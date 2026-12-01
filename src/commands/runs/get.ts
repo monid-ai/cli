@@ -26,6 +26,9 @@ export const runsGetCommand = new Command()
   .option('-j, --json', 'Output as JSON.')
   .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
     let runId: string | undefined;
+    // Set once --save holds the run: a later failure (in human mode, -o's
+    // own write throws) must not replace it with the error.
+    let savedRun = false;
     try {
       const id = resolveRunId(runIdArg, runIdOption);
       runId = id;
@@ -90,6 +93,7 @@ export const runsGetCommand = new Command()
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
       if (save && !json) saveRun(result, save);
+      savedRun = true;
       if (output && !json) await writeRunOutput(result, output);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
@@ -103,6 +107,6 @@ export const runsGetCommand = new Command()
           status: (err.lastResult as RunDetailResponse).status,
         });
       }
-      handleError(err, json);
+      handleError(err, json, savedRun ? undefined : save);
     }
   });
