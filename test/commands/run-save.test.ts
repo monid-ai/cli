@@ -299,6 +299,23 @@ describe('a --save file that cannot be written', () => {
     expect(existsSync(`${savePath}.part`)).toBe(false);
     expect(process.exitCode).toBe(1);
   });
+
+  it('reports the write error when the .part file cannot be removed either', async () => {
+    mkdirSync(`${savePath}.part`); // writing it fails, and so does removing it
+    replies['POST /v1/run'] = { status: 200, body: completed(200) };
+    const writeError = `EISDIR: illegal operation on a directory, open '${savePath}.part'`;
+
+    const out = JSON.parse(await monid([...RUN, '--save', savePath, '-j']));
+
+    expect(out.runId).toBe(RUN_ID);
+    expect(out.saveError).toEqual({ path: savePath, message: writeError });
+    expect(process.exitCode).toBe(1);
+
+    const human = await monid([...RUN, '--save', savePath]);
+
+    expect(human).toContain(`Couldn't write the --save file ${savePath} (${writeError}).`);
+    expect(process.exitCode).toBe(1);
+  });
 });
 
 describe('a failed call writes its error to --save', () => {

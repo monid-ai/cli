@@ -446,7 +446,8 @@ export function saveRun<T extends object>(
     renameSync(part, path);
     return doc;
   } catch (err) {
-    rmSync(part, { force: true });
+    // Best effort: a .part that can't be removed (a directory) must not hide the write error.
+    try { rmSync(part, { force: true }); } catch {}
     process.exitCode = 1;
     const message = err instanceof Error ? err.message : String(err);
     if (json) return { ...doc, saveError: { path, message } };
