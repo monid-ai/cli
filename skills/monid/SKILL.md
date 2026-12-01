@@ -138,9 +138,9 @@ Each command supports `--help` for full usage. Here's what's available:
 |---------|-------------|
 | `monid discover` | Search for data endpoints using natural language (`-q <query>`, `-l <limit>`, `-s <minScore>`, `-u` to include endpoints in outage) |
 | `monid inspect` | Get full details and input schema for a specific endpoint (`-p <provider> -e <endpoint>`) |
-| `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--path` for path params, `-w` to wait, `-o` to save output) |
+| `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--path` for path params, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON) |
 | `monid runs list` | List recent runs (`-l <limit>`, `--cursor` for pagination) |
-| `monid runs get` | Get run status and results (`-r <runId>` or the run ID as a positional argument, `-w` to wait, `-o` to save output). With the positional form put the ID before `-w`: `-w` takes an optional number and would swallow it |
+| `monid runs get` | Get run status and results (`-r <runId>` or the run ID as a positional argument, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON). With the positional form put the ID before `-w`: `-w` takes an optional number and would swallow it |
 | `monid runs stop` | Stop an in-progress run (`-r <runId>` or positional). Not all runs can be stopped |
 | `monid resources list` | List provisioned resources (`-p <provider>`, `-t <resourceType>` (requires `-p`), `-s <state>`, `-l <limit>`, `--cursor` for pagination) |
 | `monid resources get` | Get a resource with its live external links joined in (`-r <resourceId>`, `--no-external` to skip fetching link details) |
@@ -438,7 +438,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
   If blocking is acceptable, `monid runs get -r <runId> -w -o results.json` waits and saves in one command.
 
-`-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; the command prints those (as JSON with `-j`). If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
+`-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; `--save <file>` writes the whole run. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
 
 **Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
