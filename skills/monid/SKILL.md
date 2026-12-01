@@ -284,7 +284,7 @@ curl -T ./photo.png '<uploadUrl from step 1>'
 
 # 3. Mint a URL any third party can fetch (ttl preset: 1h/1d/7d/30d, default 1h)
 monid run -p sfs -e /cat -i '{"path":"in/photo.png","ttl":"1d"}' -w
-# -> output: { "url": "https://sfs.monid.ai/…?e=…&s=…", "expiresAt": … }
+# -> output: { "url": "https://sfs.monid.ai/…?e=…", "expiresAt": … }
 
 # 4. Use it as the endpoint's input URL
 monid run -p bytedance -e /seedance… -i '{"imageUrl": "<url from step 3>"}'
@@ -339,7 +339,7 @@ To control costs:
 - **If the endpoint accepts an array** (e.g. `searchTerms`, `hashtags`, `urls`), pass only one element unless the user explicitly requests multiple.
 - **Check the input schema** from `monid inspect` to identify which parameters control volume.
 
-**Reading the Pricing section of `inspect`:** `Base` always applies. A line `+ <tier>: <price> when k=v` is added on top when your input matches `k=v`. A `+` line **without** `when` always applies and is metered by quantity — e.g. `+ Results above 10: $0.001 / result` means each result past the tenth costs $0.001 more. `Not available.` means the endpoint has no price card; do not assume it is free.
+**Reading the Pricing section of `inspect`:** `Type` and `Amount` give the pricing model and its price or price range. A `Flat fee` line is a fixed amount on top of that price. With `Variants`, one price applies: the line whose `k=v` matches your input (e.g. `route=koala: $0.00042`), or the line labelled `default`, when there is one, if you don't set that input. For tiered prices, `Base` always applies. A line `+ <tier>: <price> when k=v` is added on top when your input matches `k=v`. A `+` line **without** `when` always applies and is metered by quantity — e.g. `+ Results above 10: $0.001 / result` means each result past the tenth costs $0.001 more. `Not available.` means the endpoint has no price card; do not assume it is free.
 
 ---
 
