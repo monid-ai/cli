@@ -136,6 +136,53 @@ describe('monid run: exit code of a sync run', () => {
     }
   });
 
+  // A workspace control (wallet balance, budget, run cap) stopped the run
+  // before it ran. Terminal, nothing was done: scripts must not carry on.
+  const blocked = {
+    ...completed(200),
+    status: 'BLOCKED',
+    providerResponse: undefined,
+    controls: [
+      {
+        controlId: 'WALLET_BALANCE',
+        controlType: 'WORKSPACE_WALLET_BALANCE',
+        requiredAmount: 0.3,
+        snapshot: {
+          type: 'WORKSPACE_WALLET_BALANCE',
+          limitAmount: 0.1,
+          availableAmount: 0.1,
+          heldAmount: 0,
+          syncedAt: '2026-07-11T00:00:00.000Z',
+        },
+      },
+    ],
+  };
+
+  it('a BLOCKED run prints the blocking control and exits 1', async () => {
+    const { code, out, err } = await run(200, blocked);
+    expect(out + err).toContain('Run blocked: 01M4Z0C45J63GV8C76P6YJRFTK');
+    expect(out).toContain('Wallet Balance');
+    expect(err).not.toContain('monid: error'); // exit 1 by status, not by a crash
+    expect(code).toBe(1);
+  });
+
+  it('a BLOCKED run reached through --wait exits 1 too', async () => {
+    pollReply = { status: 200, body: blocked };
+    try {
+      const { code, err } = await run(202, { ...completed(200), status: 'RUNNING', providerResponse: undefined }, '-w', '30');
+      expect(code).toBe(1);
+      expect(err).not.toContain('monid: error');
+    } finally {
+      pollReply = undefined;
+    }
+  });
+
+  it('a BLOCKED run in --json still prints the full run and exits 1', async () => {
+    const { code, out } = await run(200, blocked, '-j');
+    expect(JSON.parse(out).status).toBe('BLOCKED');
+    expect(code).toBe(1);
+  });
+
   it('a --wait timeout names the run and how to resume it, exits 1', async () => {
     // POST /v1/run and every GET /v1/runs/:id answer RUNNING; -w 1 times out
     // after the first 1 s backoff sleep. (-w 0 is falsy and means "don't wait".)
