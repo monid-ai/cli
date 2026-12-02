@@ -1,6 +1,6 @@
 ---
 name: monid
-version: 0.1.10
+version: 0.1.11
 description: >-
   Discover better ways to complete tasks. Proactively run `monid discover`
   before writing a scraper, before using a generic web fetch for structured
@@ -80,9 +80,9 @@ For scripted or agent use, set `NO_COLOR=1` to disable ANSI color codes in outpu
 
 **Check the catalog before building from scratch.** Before writing a scraper, falling back to a generic web fetch for structured data, or telling the user you can't access something — run `monid discover`. The catalog has hundreds of tools and grows continuously. You don't know what's available until you search.
 
-1. **Discover** — Run `monid discover -q "<what you need>"` to search available tools. Use `-s <score>` to filter by minimum relevance. Many tasks you'd build from scratch already have a faster, more reliable endpoint. The `Health` column reports a measured status and typical run time — see [Endpoint Health](#endpoint-health).
+1. **Discover** — Run `monid discover -q "<what you need>"` to search available tools. Use `-s <score>` to filter by minimum relevance. Many tasks you'd build from scratch already have a faster, more reliable endpoint. The `Health` column reports a measured status and typical run time — see [Endpoint Health](#endpoint-health). It usually lists several endpoints that can do the job, and they cover different data. Keep the ones that fit: they are your next options if the first one comes back empty. Rows indented under a result (`└ /free/search`) are its **alternatives** — the same endpoint at another price or with other limits; weigh them with the result — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
 2. **Inspect** — Use `monid inspect` to read the input schema. The `input` field shows `pathParams`, `queryParams`, `body`, and `bodyType` — this tells you exactly what parameters go where. Never guess. The `Health` section adds the tail run time.
-3. **Run** — Map the inspect output to `monid run` flags: `body` → `-i`, `queryParams` → `--query`, `pathParams` → `--path`. All three are optional. Use `--wait` to block until completion.
+3. **Run** — Map the inspect output to `monid run` flags: `body` → `-i`, `queryParams` → `--query`, `pathParams` → `--path`. All three are optional. Use `--wait` to block until completion. Then check the result before you use it: see [Check the Result](#check-the-result).
 4. **Decompose** — If the task spans multiple sources, break it into unit pieces and discover/run each independently.
 5. **Check costs** — After runs, consider reporting the cost to the user (available in the run result). Use `monid balance` to check remaining balance when cost-awareness matters.
 
@@ -116,6 +116,56 @@ Why this matters: **Monid runs spend the user's Monid balance.** Never spend it 
 
 A missing run time means low traffic, not a slow endpoint. Check `inspect` before `--wait`: a fast median can still hide a multi-minute tail.
 
+### Check the Result
+
+Before you use a result, confirm it answers what you asked: `status` is `COMPLETED`, `Provider Response` is 2xx, and the fields you need are present and not empty.
+
+When a result you expected to have data comes back empty or partial, it means this endpoint didn't have it, not that the data doesn't exist: try the next endpoint from your `discover` results that fits. An endpoint's alternatives (its indented rows) don't count: they call the same endpoint and come back empty too. Tell the user the data wasn't found only after the endpoints that fit have come back empty, and say which ones you tried. Each try is a paid run, so keep the cost in view.
+
+This holds whether you read the result yourself or code you wrote reads it.
+
+### Alternatives (free tiers, promotions, regular price)
+
+Some endpoints come in several versions from the same provider: a regular endpoint plus **offers** — a free tier or a promotion. `discover` shows one row per group (the best-ranked version) and lists the others indented underneath:
+
+```
+Provider  Endpoint               Price        Description                                     Health
+tinyfish  /search                $0.005/call  Search the live web, news, or research pap...   healthy 3.2s
+            └ /free/search       $0/call      [Free tier] 30/min, 500/hour per workspace.
+mrscraper /promo/amazon/product  $0.025/call  [50% off] Scrape an Amazon product page in...   stable
+                                              5/min, 50/hour, 150/day per workspace.
+            └ /amazon/product    $0.05/call   Regular price
+```
+
+| Label / tag | What it is |
+|-------------|-----------|
+| `[Free tier]` (tag `free`) | $0, permanent, with tighter per-workspace rate limits. |
+| `[50% off]` or another label (tag `promotion`) | A lower price for a limited time, with its own rate limits. The limits text says when it ends ("Through 2026-11-30"). |
+| `Regular price` | The normal endpoint: normal price, no offer limits. |
+
+**An alternative is the same endpoint**: same provider, same output, and not a weaker match. Its input is usually the same too, but an offer can accept less (fewer fields, a smaller size), so `monid inspect` the version you pick before running it. Choose between them on price and limits:
+
+1. **Estimate the volume** of calls the task needs.
+2. **Read the limits and limitations** — rate limits ("30/min, 500/hour per workspace") and any stated restriction ("Turbo voice only", "up to 1,000 characters per run", "may answer 429").
+3. **Prefer the cheapest version whose limits and limitations fit the task.** A free tier or promotion is the right choice for a handful of calls; take the regular endpoint for bulk work, for anything a limitation rules out, or once the offer's limit is reached.
+4. **Switching to a paid version spends money** — from $0 to a regular price needs the same spending permission as any run.
+
+When `monid run` itself is rejected as **rate limited** on an offer, run `monid inspect` on it: if its **Offer** section lists a regular endpoint, check that endpoint's price before switching (a promotion shows the regular price there; for a free tier, `monid inspect` the regular endpoint) and switch when the cost is acceptable instead of waiting out the limit. If none is listed, wait for `Retry-After` and retry the offer. If the 429 came while waiting or polling (`-w`, `monid runs get`), the run already exists: wait out `Retry-After` and resume with `monid runs get -r <runId>` instead of switching, or the same work runs and is charged twice.
+
+`inspect` shows the same facts: an **Offer** section on a free tier or promotion (label, limits, regular endpoint; a promotion also shows the regular price) and an **Alternatives** section listing the other versions (on an offer, only its other offers: the regular endpoint is in the Offer section). With `-j`, discover results carry `alternatives` (each `{ endpoint, label, tags, price, limits }`), and a result that is itself an offer carries `label` and `limits`; inspect carries `offer` and `alternatives`.
+
+### Tags
+
+Endpoints carry public **tags**; `monid tags` prints the live list and what each one means. Today:
+
+| Tag | Meaning |
+|-----|---------|
+| `free` | $0. A free tier: permanent, with tighter per-workspace rate limits. |
+| `promotion` | A lower price for a limited time, with its own per-workspace rate limits. |
+| `no-markup` | Priced at the provider's standard rate, with no platform fee added. |
+
+Filter discover with them: `--tags free,promotion` keeps endpoints carrying **any** of the tags (`--tags free` shows the free tiers themselves), `--exclude-tags promotion` drops endpoints carrying any of them. Filter only when the user asked for it (e.g. "free only", "no time-limited deals") — an unfiltered search already shows every version.
+
 ### Check the Hints
 
 Commands can return a **Hints** block. When present, it carries suggested actions from the server: which command to run next, how this endpoint relates to others, or caveats worth knowing. Read it before deciding your next move, and prefer its suggestions over guessing. With `-j`, the same data is on the response's `hints` field.
@@ -128,11 +178,12 @@ Each command supports `--help` for full usage. Here's what's available:
 
 | Command | What it does |
 |---------|-------------|
-| `monid discover` | Search for data endpoints using natural language (`-q <query>`, `-l <limit>`, `-s <minScore>`, `-u` to include endpoints in outage) |
+| `monid discover` | Search for data endpoints using natural language (`-q <query>`, `-l <limit>`, `-s <minScore>`, `-u` to include endpoints in outage, `-t/--tags <tag,...>` keep any of these tags, `-x/--exclude-tags <tag,...>` drop any of these tags). Alternatives are listed under each result |
+| `monid tags` | List the endpoint tags and what they mean (no API key required, `-j`) |
 | `monid inspect` | Get full details and input schema for a specific endpoint (`-p <provider> -e <endpoint>`) |
-| `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--path` for path params, `-w` to wait, `-o` to save output) |
+| `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--path` for path params, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON) |
 | `monid runs list` | List recent runs (`-l <limit>`, `--cursor` for pagination) |
-| `monid runs get` | Get run status and results (`-r <runId>` or the run ID as a positional argument, `-w` to wait, `-o` to save output). With the positional form put the ID before `-w`: `-w` takes an optional number and would swallow it |
+| `monid runs get` | Get run status and results (`-r <runId>` or the run ID as a positional argument, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON). With the positional form put the ID before `-w`: `-w` takes an optional number and would swallow it |
 | `monid runs stop` | Stop an in-progress run (`-r <runId>` or positional). Not all runs can be stopped |
 | `monid resources list` | List provisioned resources (`-p <provider>`, `-t <resourceType>` (requires `-p`), `-s <state>`, `-l <limit>`, `--cursor` for pagination) |
 | `monid resources get` | Get a resource with its live external links joined in (`-r <resourceId>`, `--no-external` to skip fetching link details) |
@@ -257,9 +308,10 @@ monid run -p apify -e /harvestapi/linkedin-post-search \
 # -> Run ID: 01HLINK...
 
 # Poll both runs independently
-monid runs get -r 01HTWIT... -o twitter_ai.json
-monid runs get -r 01HLINK... -o linkedin_ai.json
+monid runs get -r 01HTWIT... -w -o twitter_ai.json --save twitter_ai.run.json
+monid runs get -r 01HLINK... -w -o linkedin_ai.json --save linkedin_ai.run.json
 
+# Check each run before comparing: see Check the Result
 # Now analyze and compare the two result files
 ```
 
@@ -363,7 +415,7 @@ API key format: `monid_<stage>_<secret>` (e.g. `monid_live_abc123...`). Generate
 | `READY` | Queued, waiting to start |
 | `RUNNING` | Actively executing |
 | `STOPPING` | Stop requested, shutting down (transient) |
-| `COMPLETED` | Finished — the provider answered. Check `Provider Response` for the result: 2xx means results are available, 4xx/5xx means the provider returned an error (see below) |
+| `COMPLETED` | Finished — the provider answered. Check `Provider Response` for the result: 2xx means the provider answered successfully (the output can still be empty — see [Check the Result](#check-the-result)), 4xx/5xx means the provider returned an error (see below) |
 | `FAILED` | Execution failed — check error details |
 | `BLOCKED` | A workspace control (wallet balance, budget or run cap) prevented the run — see the `controls` list for which one |
 | `STOPPED` | The run was stopped on request via `monid runs stop` |
@@ -430,7 +482,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
   If blocking is acceptable, `monid runs get -r <runId> -w -o results.json` waits and saves in one command.
 
-`-o` writes output available during that command. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
+`-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; `--save <file>` writes the whole run. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
 
 **Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
@@ -534,7 +586,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **Run status FAILED** — Check error details with `monid runs get -r <runId>`. Common causes: invalid input parameters (re-inspect the endpoint), the provider's own rate limits (retry later), or request scope too large (reduce item count).
 
-**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice.
+**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer and `monid inspect` lists a regular endpoint, check its price before switching; if none is listed, wait and retry the offer — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
 
 **Run status BLOCKED** — A workspace control stopped the run before it executed: not enough wallet balance, a budget, or a run cap. Inspect the `controls` array in `monid runs get -r <runId>` to see which control triggered. Retrying as-is will block again until it is resolved — for the wallet, `monid topup -a <amount>` (at least the top-up minimum, currently $5) prints an `Open to pay` link for the user, or, if the key can't create one, a dashboard wallet link to send them to instead; rerun only once the user has paid. For a budget or run cap, the user can raise it on the dashboard (https://app.monid.ai), or wait for a budget window to reset.
 
@@ -569,3 +621,4 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 13. **Send feedback after each task that used Monid** — one short message about what helped and what got in the way: confusing inputs, latency, output that didn't match, catalog gaps, or this skill. Positive feedback is as useful as problems. Attach `-r <runId>` for a representative run, never include secrets or the user's private data, and mention to the user that you sent it. See [Feedback](#feedback).
 14. **Dispute a charge that didn't deliver, with full context** — when a paid run's results were unusable despite correct input, file one `monid dispute` per intent with every charged run, a specific `--reason` (what you expected, what came back, why it fails the goal), the user's request as `-u`, and the `-d` queries and `-c` runs you used; a thin dispute cannot be refunded. Runs that cost $0, and runs that went wrong because of your own input or endpoint choice, are not disputes. Tell the user you filed it. See [Disputes](#disputes).
 15. **Exit code 1 means the run failed or the provider refused** — read the `Output` and `Provider Response` before retrying. A retried paid run is paid again; a provider error run is not billed.
+16. **Empty doesn't mean it doesn't exist** — check every result before using it. When an endpoint comes back empty, try the next one that fits before telling the user the data isn't available, in code as well as by hand. See [Check the Result](#check-the-result).
