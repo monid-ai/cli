@@ -150,7 +150,7 @@ mrscraper /promo/amazon/product  $0.025/call  [50% off] Scrape an Amazon product
 3. **Prefer the cheapest version whose limits and limitations fit the task.** A free tier or promotion is the right choice for a handful of calls; take the regular endpoint for bulk work, for anything a limitation rules out, or once the offer's limit is reached.
 4. **Switching to a paid version spends money** — from $0 to a regular price needs the same spending permission as any run.
 
-When a run on an offer is **rate limited**, run `monid inspect` on it: the **Offer** section names the regular endpoint. A promotion also shows the regular price there; for a free tier, `monid inspect` the regular endpoint to see its price. Switch to it when the cost is acceptable instead of waiting out the limit.
+When `monid run` itself is rejected as **rate limited** on an offer, run `monid inspect` on it: the **Offer** section names the regular endpoint. A promotion also shows the regular price there; for a free tier, `monid inspect` the regular endpoint to see its price. Switch to it when the cost is acceptable instead of waiting out the limit. If the 429 came while waiting or polling (`-w`, `monid runs get`), the run already exists: wait out `Retry-After` and resume with `monid runs get -r <runId>` instead of switching, or the same work runs and is charged twice.
 
 `inspect` shows the same facts: an **Offer** section on a free tier or promotion (label, limits, regular endpoint; a promotion also shows the regular price) and an **Alternatives** section listing the other versions (on an offer, only its other offers: the regular endpoint is in the Offer section). With `-j`, discover results carry `alternatives` (each `{ endpoint, label, tags, price, limits }`), and a result that is itself an offer carries `label` and `limits`; inspect carries `offer` and `alternatives`.
 
@@ -308,9 +308,10 @@ monid run -p apify -e /harvestapi/linkedin-post-search \
 # -> Run ID: 01HLINK...
 
 # Poll both runs independently
-monid runs get -r 01HTWIT... -w -o twitter_ai.json
-monid runs get -r 01HLINK... -w -o linkedin_ai.json
+monid runs get -r 01HTWIT... -w -o twitter_ai.json --save twitter_ai.run.json
+monid runs get -r 01HLINK... -w -o linkedin_ai.json --save linkedin_ai.run.json
 
+# Check each run before comparing: see Check the Result
 # Now analyze and compare the two result files
 ```
 
