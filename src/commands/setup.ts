@@ -31,11 +31,6 @@ function printInstallReport(report: InstallReport, client: string | undefined): 
     console.error(chalk.yellow(`Could not write ${path}: ${error}`));
   }
 
-  if (!client || !KNOWN_CLIENTS.test(client)) {
-    console.log(`Skill file: ${report.skillFile}`);
-    console.log('If your agent does not read these directories, put this file in its skills directory.');
-  }
-
   if (report.installed.length === 0) {
     handleError(
       new Error(
@@ -45,6 +40,12 @@ function printInstallReport(report: InstallReport, client: string | undefined): 
       ),
     );
     return;
+  }
+
+  // The canonical copy, which is only there once something was installed.
+  if (!client || !KNOWN_CLIENTS.test(client)) {
+    console.log(`Skill file: ${report.skillFile}`);
+    console.log('If your agent does not read these directories, put this file in its skills directory.');
   }
   console.log('Start a new session of your agent to load the skill.');
 }
