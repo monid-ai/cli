@@ -15,6 +15,7 @@ import { generateSessionIdCommand } from './commands/generate-session-id.js';
 import { feedbackCommand } from './commands/feedback.js';
 import { disputeCommand } from './commands/dispute.js';
 import { walletCommand } from './commands/wallet/index.js';
+import { healSkill } from './skill/install.js';
 
 const cli = new Command()
   .name('monid')
@@ -41,4 +42,5 @@ const cli = new Command()
   .command('feedback', feedbackCommand)
   .command('dispute', disputeCommand);
 
+healSkill();
 await cli.parse();
