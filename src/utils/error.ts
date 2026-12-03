@@ -17,6 +17,12 @@ export interface RunErrorContext {
    * API's 429 never names the rule that fired; the CLI knows the call.
    */
   limitedOn?: string;
+  /**
+   * The server's rate-limit headers on a 429, keyed by the part after
+   * `RateLimit-` / `X-RateLimit-` in lower case (`limit`, `remaining`,
+   * `reset`, `policy`, `scope`, ...), values as sent.
+   */
+  rateLimit?: Record<string, string>;
   /** Funding hints from a 402 body (`topup`), when the API sent them. */
   topup?: TopupHints;
 }
@@ -28,6 +34,7 @@ export class MonidError extends Error {
   status?: string;
   retryAfterSec?: number;
   limitedOn?: string;
+  rateLimit?: Record<string, string>;
   topup?: TopupHints;
 
   constructor(
@@ -44,6 +51,7 @@ export class MonidError extends Error {
     this.status = context?.status;
     this.retryAfterSec = context?.retryAfterSec;
     this.limitedOn = context?.limitedOn;
+    this.rateLimit = context?.rateLimit;
     this.topup = context?.topup;
   }
 }
@@ -147,6 +155,11 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   const out: Record<string, unknown> = { code, message };
   if (context.runId) out.runId = context.runId;
   if (context.status) out.status = context.status;
+  // A 429's pacing details are for scripts: they must not have to parse the
+  // message to learn how long to wait or which limit fired.
+  if (context.retryAfterSec !== undefined) out.retryAfterSeconds = context.retryAfterSec;
+  if (context.limitedOn && code === 'RATE_LIMITED') out.limitedOn = context.limitedOn;
+  if (context.rateLimit && Object.keys(context.rateLimit).length > 0) out.rateLimit = context.rateLimit;
 
   if (json) {
     const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };

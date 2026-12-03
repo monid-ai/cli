@@ -88,12 +88,36 @@ describe('handleError', () => {
   it('names what was rate limited and how long to wait', () => {
     handleError(new MonidError('RATE_LIMITED', 'Rate limited. Retry after 37s.', 429, { retryAfterSec: 37, limitedOn: 'tinyfish /search' }), true);
     const out = JSON.parse(logSpy.mock.calls[0][0] as string);
-    expect(out.error).toEqual({ code: 'RATE_LIMITED', message: 'Rate limited on tinyfish /search. Retry after 37s.' });
+    expect(out.error).toEqual({
+      code: 'RATE_LIMITED',
+      message: 'Rate limited on tinyfish /search. Retry after 37s.',
+      retryAfterSeconds: 37,
+      limitedOn: 'tinyfish /search',
+    });
+  });
+
+  it('keeps Retry-After, the limit headers and the run id in --json', () => {
+    handleError(
+      new MonidError('RATE_LIMITED', 'HTTP 429', 429, {
+        runId: 'run_live',
+        status: 'RUNNING',
+        retryAfterSec: 12,
+        limitedOn: 'GET /v1/runs/run_live',
+        rateLimit: { limit: '60', remaining: '0', reset: '12', scope: 'workspace' },
+      }),
+      true,
+    );
+    const out = JSON.parse(logSpy.mock.calls[0][0] as string);
+    expect(out.error.runId).toBe('run_live');
+    expect(out.error.retryAfterSeconds).toBe(12);
+    expect(out.error.rateLimit).toEqual({ limit: '60', remaining: '0', reset: '12', scope: 'workspace' });
   });
 
   it('falls back to the old rate-limit text without a label or Retry-After', () => {
     handleError(new MonidError('RATE_LIMITED', 'HTTP 429', 429), true);
     const out = JSON.parse(logSpy.mock.calls[0][0] as string);
     expect(out.error.message).toBe('Rate limited. Please try again later.');
+    expect(out.error.retryAfterSeconds).toBeUndefined();
+    expect(out.error.rateLimit).toBeUndefined();
   });
 });
