@@ -20,7 +20,7 @@
     "dev": "bun run ./src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "bun run build"
+    "prepublishOnly": "bun run scripts/check-skill-version.ts && bun run build"
   },
   "keywords": [
     "monid",
