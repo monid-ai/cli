@@ -1,8 +1,8 @@
 import chalk from 'chalk';
 import { WEB_BASE_URL } from '../config/constants.js';
 import { PollTimeoutError } from './poll.js';
-import { saveRun } from '../output/format.js';
-import { isTerminalRunStatus, type RunStatus, type TopupHints } from '../api/types.js';
+import { formatHints, saveRun } from '../output/format.js';
+import { isTerminalRunStatus, type RunStatus } from '../api/types.js';
 
 /** What a failed call knows beyond its HTTP status. */
 export interface RunErrorContext {
@@ -17,8 +17,8 @@ export interface RunErrorContext {
    * API's 429 never names the rule that fired; the CLI knows the call.
    */
   limitedOn?: string;
-  /** Funding hints from a 402 body (`topup`), when the API sent them. */
-  topup?: TopupHints;
+  /** The error body's `hints`: what to do next, rendered for the CLI. */
+  hints?: Record<string, unknown>;
 }
 
 export class MonidError extends Error {
@@ -28,7 +28,7 @@ export class MonidError extends Error {
   status?: string;
   retryAfterSec?: number;
   limitedOn?: string;
-  topup?: TopupHints;
+  hints?: Record<string, unknown>;
 
   constructor(
     code: string,
@@ -44,23 +44,22 @@ export class MonidError extends Error {
     this.status = context?.status;
     this.retryAfterSec = context?.retryAfterSec;
     this.limitedOn = context?.limitedOn;
-    this.topup = context?.topup;
+    this.hints = context?.hints;
   }
 }
 
 /**
- * The 402 message: the server's own text (it names the shortfall and the
- * right dashboard for this environment), plus the CLI command that creates a
- * checkout link when the key may (`topup.stripe` is only sent then).
+ * The 402 message: the server's own text (it names the shortfall). How to
+ * top up is the API's `top up the wallet` hint, printed under it — ONE
+ * action, chosen by the key's scope — so the message adds none of its own.
+ * Only a body with no message (a gateway page) gets the dashboard link.
  */
 export function insufficientFundsMessage(err: MonidError): string {
-  const dashboard = err.topup?.dashboard ?? `${WEB_BASE_URL}/wallet`;
-  const base = err.message && err.message !== 'HTTP 402'
-    ? err.message
-    : `Not enough wallet balance. Top up at ${dashboard}.`;
-  return err.topup?.stripe
-    ? `${base}\n  Or run: monid topup -a <AMOUNT>  (prints a checkout link to pay)`
-    : base;
+  if (err.message && err.message !== 'HTTP 402') return err.message;
+  // No message, but the hint names the action: don't add a second one.
+  return err.hints?.['top up the wallet']
+    ? 'Not enough wallet balance.'
+    : `Not enough wallet balance. Top up at ${WEB_BASE_URL}/wallet.`;
 }
 
 /** `Rate limited on tinyfish /search. Retry after 37s.` */
@@ -147,6 +146,7 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   const out: Record<string, unknown> = { code, message };
   if (context.runId) out.runId = context.runId;
   if (context.status) out.status = context.status;
+  if (context.hints) out.hints = context.hints;
 
   if (json) {
     const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };
@@ -173,11 +173,17 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
     );
   }
 
-  if (code === 'AUTH_FAILED') {
+  // AUTH_FAILED: the CLI's own "no key configured"; UNAUTHENTICATED: the
+  // API rejected the key.
+  if (code === 'AUTH_FAILED' || code === 'UNAUTHENTICATED') {
     console.error(
       chalk.gray("  Run 'monid keys add' to configure an API key."),
     );
   }
+
+  // The API's next-step hints, under the message — on stderr, so a piped
+  // stdout stays clean.
+  formatHints(context.hints, console.error);
 
   if (savePath) saveRun({ error: out }, savePath);
   process.exitCode = 1;
