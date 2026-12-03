@@ -71,7 +71,7 @@ describe('monid skill get', () => {
     expect(r.stderr).toBe('');
     expect(r.exitCode).toBe(0);
     expect(readFileSync(out)).toEqual(shipped);
-    expect(filesUnder(home)).toEqual(['skills/monid/SKILL.md']);
+    expect(filesUnder(home)).toEqual([join('skills', 'monid', 'SKILL.md')]);
   });
 
   it('creates missing parent directories', () => {
@@ -80,7 +80,7 @@ describe('monid skill get', () => {
     expect(r.stderr).toBe('');
     expect(r.exitCode).toBe(0);
     expect(readFileSync(join(home, 'agent', 'skills', 'monid', 'SKILL.md'))).toEqual(shipped);
-    expect(filesUnder(home)).toEqual(['agent/skills/monid/SKILL.md']);
+    expect(filesUnder(home)).toEqual([join('agent', 'skills', 'monid', 'SKILL.md')]);
   });
 
   it('writes through a monid folder that is a symlink', () => {
