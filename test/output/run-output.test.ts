@@ -1,12 +1,17 @@
 import { describe, it, expect, afterAll, afterEach } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { writeRunOutput, writeRunOutputJson, findOverflowLink, resolveOutputSource } from '../../src/output/format.js';
 import type { RunDetailResponse } from '../../src/api/types.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'monid-run-output-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Temp files a write to `path` left next to it. */
+function tempFilesOf(path: string): string[] {
+  return readdirSync(dir).filter((f) => f.startsWith(`${basename(path)}.`) && f.endsWith('.part'));
+}
 
 /** Build a completed run fixture, with overrides for output and pending states. */
 function makeRun(overrides: Partial<RunDetailResponse>): RunDetailResponse {
@@ -109,7 +114,7 @@ describe('writeRunOutput downloads an overflowed body', () => {
       await writeRunOutput(makeRun({ output: { [key]: envelope } }), path);
       expect(calls).toEqual([envelope.download_link]);
       expect(readFileSync(path, 'utf-8')).toBe(body);
-      expect(existsSync(`${path}.part`)).toBe(false);
+      expect(tempFilesOf(path)).toEqual([]);
       expect(lines.join('\n')).toContain(`Output written to ${path}`);
       expect(process.exitCode ?? 0).toBe(0);
     }
@@ -136,7 +141,7 @@ describe('writeRunOutput downloads an overflowed body', () => {
     const path = join(dir, 'failed.json');
     await writeRunOutput(makeRun({ output: { data: envelope } }), path);
     expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual({ data: envelope });
-    expect(existsSync(`${path}.part`)).toBe(false);
+    expect(tempFilesOf(path)).toEqual([]);
     expect(lines.join('\n')).toContain("Couldn't download the response body (HTTP 404)");
     expect(lines.join('\n')).not.toContain('Output written');
     expect(process.exitCode).toBe(1);

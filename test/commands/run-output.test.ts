@@ -202,6 +202,19 @@ describe('JSON stdout when the file was written', () => {
       expect(process.exitCode ?? 0).toBe(0);
     });
 
+    it(`${name}: --save still gets the whole run, body included`, async () => {
+      const result = response({ output: { html: big }, providerResponse: { httpStatus: 200 } });
+      run.mockResolvedValue(result);
+      getRun.mockResolvedValue(result);
+      const savePath = join(dir, 'run.json');
+
+      await cli.parse([...args, '-o', outputPath, '--save', savePath, '--json']);
+
+      expect(JSON.parse(readFileSync(savePath, 'utf-8'))).toEqual(result);
+      expect(stdout()).not.toContain(big);
+      expect(JSON.parse(stdout()).outputFile).toBe(outputPath);
+    });
+
     it(`${name}: keeps a provider error body on stdout and in the file`, async () => {
       const error = { message: 'forbidden' };
       const result = response({ output: null, providerResponse: { httpStatus: 403, error } });

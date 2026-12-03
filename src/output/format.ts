@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createWriteStream, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -7,6 +8,7 @@ import { WEB_BASE_URL } from '../config/constants.js';
 import { renderTable } from './table.js';
 import { statusBadge, healthBadge, price as formatPrice } from './colors.js';
 import type {
+  Alternative,
   BalanceResponse,
   ControlSnapshot,
   DiscoverResponse,
@@ -30,6 +32,7 @@ import type {
   ProviderResponse,
   RunDetailResponse,
   RunsListResponse,
+  TagsResponse,
   WhoamiResponse,
   PromoCodesListResponse,
   RedeemPromoCodeResponse,
@@ -61,17 +64,93 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
     'Description',
     'Health',
   ];
-  const rows = data.results.map((r) => [
-    r.provider,
-    r.endpoint,
-    formatPriceCompact(r.price),
-    truncate(r.description, 50),
-    formatHealthCell(r.metrics),
-  ]);
+  const rows: string[][] = [];
+  for (const r of data.results) {
+    // A seated OFFER (free tier / promotion) says so before its
+    // description, and its limits go on the next line — the web search
+    // card's own chip + limits.
+    const description = truncate(
+      r.label ? `[${r.label}] ${r.description}` : r.description,
+      DESCRIPTION_WIDTH,
+    );
+    rows.push([
+      r.provider,
+      r.endpoint,
+      formatPriceCompact(r.price),
+      r.label && r.limits ? `${description}\n${r.limits}` : description,
+      formatHealthCell(r.metrics),
+    ]);
+    // The rest of its group, indented under it: same provider, input and
+    // output — only price and limits differ.
+    const alternatives = r.alternatives ?? [];
+    alternatives.forEach((a, i) => {
+      const branch = i === alternatives.length - 1 ? '└' : '├';
+      rows.push([
+        '',
+        `  ${chalk.gray(branch)} ${a.endpoint}`,
+        formatPriceCompact(a.price),
+        alternativeText(a),
+        '',
+      ]);
+    });
+  }
 
-  renderTable(headers, rows);
+  // The Description column WRAPS (never truncates) so an offer's limits
+  // stay whole: "may answer 429" or "Through 2026-11-30" is what decides
+  // whether it fits the task. Descriptions are already cut to this width.
+  renderTable(headers, rows, { columns: { 3: { maxWidth: DESCRIPTION_WIDTH } } });
 
-  formatHints(data.hints ?? data.usage);
+  formatHints(withoutAlternativesHint(data.hints ?? data.usage));
+}
+
+/** Width of discover's Description column. */
+const DESCRIPTION_WIDTH = 50;
+
+/**
+ * The API's top-level `results[].alternatives` hint points old CLIs at the
+ * JSON field; the indented rows already show it, so the human table drops
+ * it (`--json` keeps it).
+ */
+const ALTERNATIVES_HINT_KEY = 'results[].alternatives';
+
+function withoutAlternativesHint(
+  hints: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!hints || !(ALTERNATIVES_HINT_KEY in hints)) return hints;
+  const { [ALTERNATIVES_HINT_KEY]: _dropped, ...rest } = hints;
+  return rest;
+}
+
+/** Is this alternative an offer (free tier / promotion), not the regular price? */
+function isOffer(a: Alternative): boolean {
+  return a.tags.includes('free') || a.tags.includes('promotion');
+}
+
+/**
+ * An alternative's terms: `[label] limits` for an offer, the bare label
+ * ("Regular price") for the regular endpoint — the web card's chip vs
+ * plain text.
+ */
+function alternativeText(a: Alternative): string {
+  if (!isOffer(a)) return a.limits ? `${a.label} · ${a.limits}` : a.label;
+  return a.limits ? `[${a.label}] ${a.limits}` : `[${a.label}]`;
+}
+
+// --- Tags ---
+
+export function formatTags(data: TagsResponse): void {
+  if (!data.tags?.length) {
+    console.log(chalk.gray('No tags.'));
+    return;
+  }
+  renderTable(
+    ['Tag', 'Meaning'],
+    data.tags.map((t) => [t.tag, t.description]),
+  );
+  console.log();
+  console.log(
+    chalk.gray('Filter discover with --tags <tag,...> / --exclude-tags <tag,...>.'),
+  );
 }
 
 // --- Inspect ---
@@ -114,7 +193,21 @@ export function formatInspectResult(data: InspectResponse): void {
   console.log(chalk.bold('Pricing'));
   formatInspectPricing(data.price);
 
+  formatInspectOffer(data);
+
   formatHealth(data.metrics);
+
+  // Notes and Hints go above the schema: agents read inspect through `head`,
+  // and hunterio /email-finder's schema pushed them to lines 71-74 (2026-12-01).
+  if (data.notes?.length) {
+    console.log();
+    console.log(chalk.bold('Notes'));
+    for (const note of data.notes) {
+      console.log(`  - ${note}`);
+    }
+  }
+
+  formatHints(data.hints ?? data.usage);
 
   if (data.input) {
     console.log();
@@ -132,17 +225,40 @@ export function formatInspectResult(data: InspectResponse): void {
     console.log(`  ${chalk.cyan(data.docUrl)}`);
   }
 
-  if (data.notes?.length) {
+  console.log();
+}
+
+/**
+ * `Offer` (this endpoint IS a free tier / promotion: its label, limits,
+ * regular endpoint and price) and `Alternatives` (the other members of its
+ * group). Each line only when its field was sent; neither section without
+ * data.
+ */
+function formatInspectOffer(data: InspectResponse): void {
+  const offer = data.offer;
+  if (offer) {
     console.log();
-    console.log(chalk.bold('Notes'));
-    for (const note of data.notes) {
-      console.log(`  - ${note}`);
+    console.log(chalk.bold('Offer'));
+    console.log(`  ${offer.limits ? `${offer.label} — ${offer.limits}` : offer.label}`);
+    if (offer.regularEndpoint) {
+      console.log(`  ${chalk.gray('Regular endpoint:')} ${offer.regularEndpoint}`);
+    }
+    if (offer.listPrice) {
+      console.log(`  ${chalk.gray('Regular price:')} ${formatPriceCompact(offer.listPrice)}`);
     }
   }
 
-  formatHints(data.hints ?? data.usage);
-
-  console.log();
+  const alternatives = data.alternatives ?? [];
+  if (alternatives.length > 0) {
+    console.log();
+    console.log(chalk.bold('Alternatives'));
+    const width = Math.max(...alternatives.map((a) => a.endpoint.length));
+    for (const a of alternatives) {
+      console.log(
+        `  ${a.endpoint.padEnd(width)}  ${formatPriceCompact(a.price)}  ${alternativeText(a)}`,
+      );
+    }
+  }
 }
 
 /** Render the Pricing body. A missing price (null/undefined) is tolerated. */
@@ -375,6 +491,15 @@ export class OutputDownloadError extends Error {}
 /** Generous: a body can be tens of MB. A hung download must not hang the CLI. */
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 
+/**
+ * A temp file next to `path`, so the final rename stays on one filesystem,
+ * and unique to this write: a shared `${path}.part` let `-o`'s download
+ * consume a `--save` file of that name, and two writers clobber each other.
+ */
+function uniquePartPath(path: string): string {
+  return `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
+}
+
 /** Write the output to `path`: the body itself, downloaded when it overflowed. */
 async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<void> {
   const link = findOverflowLink(output);
@@ -382,7 +507,7 @@ async function saveRunOutput(output: Record<string, unknown>, path: string): Pro
     writeFileSync(path, JSON.stringify(output, null, 2));
     return;
   }
-  const part = `${path}.part`;
+  const part = uniquePartPath(path);
   try {
     // Plain fetch, not the API client: the link is its own credential and
     // the API key must not leave the API host.
@@ -478,6 +603,34 @@ export type SavedRunJson<T extends Pick<RunDetailResponse, 'providerResponse' | 
     providerResponse?: Omit<ProviderResponse, 'data'>;
     outputFile: string;
   };
+
+/**
+ * `--save`: write `doc` to `path` as given: the run document the API sent,
+ * or the `{ error }` --json prints for a failed call. Written to a `.part`
+ * file and renamed, like the overflow download, so a script never reads half
+ * a file. A failed write exits 1; in JSON mode it comes back as `saveError`
+ * (like `outputError`), else it prints one warning line.
+ */
+export function saveRun<T extends object>(
+  doc: T,
+  path: string,
+  json?: boolean,
+): T | (T & { saveError: { path: string; message: string } }) {
+  const part = uniquePartPath(path);
+  try {
+    writeFileSync(part, JSON.stringify(doc, null, 2), { mode: 0o600 });
+    renameSync(part, path);
+    return doc;
+  } catch (err) {
+    // Best effort: a .part that can't be removed (e.g. locked on Windows) must not hide the write error.
+    try { rmSync(part, { force: true }); } catch {}
+    process.exitCode = 1;
+    const message = err instanceof Error ? err.message : String(err);
+    if (json) return { ...doc, saveError: { path, message } };
+    console.log(chalk.yellow(`Couldn't write the --save file ${path} (${message}).`));
+    return doc;
+  }
+}
 
 export function formatRunDetail(data: RunDetailResponse): void {
   console.log();
