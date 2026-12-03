@@ -61,8 +61,6 @@ On Windows PowerShell:
 Copy-Item -Recurse -Force "$(npm root -g)\@monid-ai\cli\dist\skills\monid" "<directory-holding-this-monid-folder>\"
 ```
 
-If `$(npm root -g)/@monid-ai/cli` does not exist, the CLI was not installed with npm: find the real path of `which monid` and copy the `skills/monid` folder next to it instead. If `which monid` is a script rather than a link (pnpm), the path it runs, ending in `dist/index.js`, is written inside it.
-
 Both steps write outside the workspace: `npm install -g` to the global npm directory, the copy to your skill directory. If your sandbox blocks them, request elevated permissions, or ask the user to run them in their own terminal.
 
 ### Authentication
