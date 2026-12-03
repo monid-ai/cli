@@ -49,19 +49,13 @@ monid setup --client <agent-name-if-known> --email <email-if-already-provided>
 
 `monid setup` completes CLI setup. Pass `--client` with your agent name if available, and `--email` only if the user already provided it in context or memory. Both flags are optional; omit unknown values and never ask for email just for setup.
 
-2. Copy the skill that ships with the CLI into your skill directory, the directory that holds this `monid` folder, replacing the current one, and make sure it's enabled so it loads in future sessions. Use the copy command; do not rewrite the file yourself.
+2. Write the skill that ships with the CLI over this one, and make sure it's enabled so it loads in future sessions. Pass `-o` the path of this `SKILL.md` itself: `monid/SKILL.md` under the directory you load skills from. Use the command; do not rewrite the file yourself.
 
 ```bash
-cp -R "$(npm root -g)/@monid-ai/cli/dist/skills/monid" "<directory-holding-this-monid-folder>/"
+monid skill get -o <skills dir>/monid/SKILL.md
 ```
 
-On Windows PowerShell:
-
-```powershell
-Copy-Item -Recurse -Force "$(npm root -g)\@monid-ai\cli\dist\skills\monid" "<directory-holding-this-monid-folder>\"
-```
-
-Both steps write outside the workspace: `npm install -g` to the global npm directory, the copy to your skill directory. If your sandbox blocks them, request elevated permissions, or ask the user to run them in their own terminal.
+Both steps write outside the workspace. If your sandbox blocks them, request elevated permissions, or ask the user to run them in their own terminal.
 
 ### Authentication
 
