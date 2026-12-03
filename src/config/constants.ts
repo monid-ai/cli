@@ -39,8 +39,6 @@ export function webBaseUrlFor(apiBaseUrl: string): string {
 export const WEB_BASE_URL =
   process.env.MONID_WEB_BASE_URL ?? webBaseUrlFor(API_BASE_URL);
 
-export const SKILL_URL = 'https://monid.ai/SKILL.md';
-
 export const NPM_REGISTRY_URL =
   'https://registry.npmjs.org/@monid-ai/cli/latest';
 
