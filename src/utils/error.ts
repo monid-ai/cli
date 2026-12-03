@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { WEB_BASE_URL } from '../config/constants.js';
 import { PollTimeoutError } from './poll.js';
+import { saveRun } from '../output/format.js';
 import { isTerminalRunStatus, type RunStatus, type TopupHints } from '../api/types.js';
 
 /** What a failed call knows beyond its HTTP status. */
@@ -132,8 +133,11 @@ export function friendlyMessage(err: MonidError): string {
  * while handles (spinner, stdin, fetch sockets) are still closing trips the
  * libuv `UV_HANDLE_CLOSING` assertion on Windows. Callers must return after
  * calling it; the process exits on its own once the event loop drains.
+ *
+ * `savePath` (--save) gets the same `{ error }` document --json prints, so
+ * the file says this call failed instead of keeping an earlier call's run.
  */
-export function handleError(err: unknown, json: boolean = false): void {
+export function handleError(err: unknown, json: boolean = false, savePath?: string): void {
   let code = 'UNKNOWN';
   let message: string;
   let context: RunErrorContext = {};
@@ -148,16 +152,18 @@ export function handleError(err: unknown, json: boolean = false): void {
     message = String(err);
   }
 
+  const out: Record<string, unknown> = { code, message };
+  if (context.runId) out.runId = context.runId;
+  if (context.status) out.status = context.status;
+  // A 429's pacing details are for scripts: they must not have to parse the
+  // message to learn how long to wait or which limit fired.
+  if (context.retryAfterSec !== undefined) out.retryAfterSeconds = context.retryAfterSec;
+  if (context.limitedOn && code === 'RATE_LIMITED') out.limitedOn = context.limitedOn;
+  if (context.rateLimit && Object.keys(context.rateLimit).length > 0) out.rateLimit = context.rateLimit;
+
   if (json) {
-    const out: Record<string, unknown> = { code, message };
-    if (context.runId) out.runId = context.runId;
-    if (context.status) out.status = context.status;
-    // A 429's pacing details are for scripts: they must not have to parse the
-    // message to learn how long to wait or which limit fired.
-    if (context.retryAfterSec !== undefined) out.retryAfterSeconds = context.retryAfterSec;
-    if (context.limitedOn && code === 'RATE_LIMITED') out.limitedOn = context.limitedOn;
-    if (context.rateLimit && Object.keys(context.rateLimit).length > 0) out.rateLimit = context.rateLimit;
-    console.log(JSON.stringify({ error: out }, null, 2));
+    const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };
+    console.log(JSON.stringify(doc, null, 2));
     process.exitCode = 1;
     return;
   }
@@ -186,5 +192,6 @@ export function handleError(err: unknown, json: boolean = false): void {
     );
   }
 
+  if (savePath) saveRun({ error: out }, savePath);
   process.exitCode = 1;
 }
