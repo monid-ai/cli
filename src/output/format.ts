@@ -196,6 +196,18 @@ export function formatInspectResult(data: InspectResponse): void {
 
   formatHealth(data.metrics);
 
+  // Notes and Hints go above the schema: agents read inspect through `head`,
+  // and hunterio /email-finder's schema pushed them to lines 71-74 (2026-12-01).
+  if (data.notes?.length) {
+    console.log();
+    console.log(chalk.bold('Notes'));
+    for (const note of data.notes) {
+      console.log(`  - ${note}`);
+    }
+  }
+
+  formatHints(data.hints ?? data.usage);
+
   if (data.input) {
     console.log();
     console.log(chalk.bold('Input'));
@@ -211,16 +223,6 @@ export function formatInspectResult(data: InspectResponse): void {
     console.log(chalk.bold('Documentation'));
     console.log(`  ${chalk.cyan(data.docUrl)}`);
   }
-
-  if (data.notes?.length) {
-    console.log();
-    console.log(chalk.bold('Notes'));
-    for (const note of data.notes) {
-      console.log(`  - ${note}`);
-    }
-  }
-
-  formatHints(data.hints ?? data.usage);
 
   console.log();
 }
