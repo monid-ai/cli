@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach } from 'bun:test';
 import { MonidAPI } from '../../src/api/client.js';
 import { normalizeRedeemCode } from '../../src/commands/wallet/promo-codes/redeem.js';
-import { promoCodeLabel } from '../../src/output/format.js';
+import { promoCodeLabel, withSignupCreditNote, formatPromoCodesList, SIGNUP_CREDIT_LIST_NOTE } from '../../src/output/format.js';
+import { friendlyMessage } from '../../src/utils/error.js';
 import { MonidError } from '../../src/utils/error.js';
 
 const realFetch = globalThis.fetch;
@@ -75,5 +76,40 @@ describe('wallet promo codes', () => {
   it('labels the signup credit by name', () => {
     expect(promoCodeLabel('signup_credit', 'MONID-SIGNUP')).toBe('Signup credit (MONID-SIGNUP)');
     expect(promoCodeLabel('promo', 'WELCOME10')).toBe('WELCOME10');
+  });
+
+  it('does not claim "no signup credit" when the list is empty', () => {
+    const lines: string[] = [];
+    const orig = console.log;
+    console.log = (...a: unknown[]) => void lines.push(a.join(' '));
+    try {
+      formatPromoCodesList({ items: [] });
+    } finally {
+      console.log = orig;
+    }
+    const out = lines.join('\n');
+    expect(out).not.toContain('no signup credit either');
+    expect(out).toContain('MONID-SIGNUP');
+    expect(out).toContain('already redeemed');
+  });
+
+  it('adds a note to the JSON list only when no signup credit is listed', () => {
+    const out = withSignupCreditNote({ items: [] }) as { notes?: string[] };
+    expect(out.notes).toEqual([SIGNUP_CREDIT_LIST_NOTE]);
+    const item = { code: 'MONID-SIGNUP', kind: 'signup_credit' as const, amount: 1, currency: 'USD', redeemedAt: '2026-01-01T00:00:00.000Z' };
+    expect(withSignupCreditNote({ items: [item] })).toEqual({ items: [item] });
+  });
+
+  it('explains an already-redeemed 409 so it is not read as a contradiction with the list', () => {
+    const err = new MonidError(
+      'PROMO_CODE_REDEEMED_BY_WORKSPACE',
+      'Promo code already redeemed by this workspace.',
+      409,
+    );
+    const msg = friendlyMessage(err);
+    expect(msg).toContain('Promo code already redeemed by this workspace.');
+    expect(msg).toContain('already granted');
+    expect(msg).toContain('may not show it');
+    expect(friendlyMessage(new MonidError('HTTP_409', 'Conflict', 409))).toBe('Conflict');
   });
 });

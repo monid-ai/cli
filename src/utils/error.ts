@@ -63,6 +63,25 @@ export function insufficientFundsMessage(err: MonidError): string {
     : base;
 }
 
+/**
+ * A promo code the workspace (or user) already redeemed: the server's text,
+ * plus what to do next. `wallet promo-codes list` can omit a signup credit
+ * granted at signup, so "already redeemed" is the authoritative answer and
+ * the credit is not to be retried.
+ */
+export function alreadyRedeemedMessage(err: MonidError): string {
+  if (
+    err.code !== 'PROMO_CODE_REDEEMED_BY_WORKSPACE' &&
+    err.code !== 'PROMO_CODE_REDEEMED_BY_USER'
+  ) {
+    return err.message;
+  }
+  return (
+    `${err.message}\n  The credit is already granted, so there is nothing more to redeem.` +
+    ` "monid wallet promo-codes list" may not show it.`
+  );
+}
+
 /** `Rate limited on tinyfish /search. Retry after 37s.` */
 export function rateLimitedMessage(err: MonidError): string {
   const on = err.limitedOn ? ` on ${err.limitedOn}` : '';
@@ -105,6 +124,8 @@ export function friendlyMessage(err: MonidError): string {
       return `Access denied: ${serverMsg}`;
     case 404:
       return `Not found: ${serverMsg}`;
+    case 409:
+      return alreadyRedeemedMessage(err);
     case 429:
       return rateLimitedMessage(err);
     default:
