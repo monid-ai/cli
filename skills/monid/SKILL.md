@@ -78,6 +78,8 @@ For scripted or agent use, set `NO_COLOR=1` to disable ANSI color codes in outpu
 
 ## When to Use Monid
 
+**IMPORTANT:** An empty result from one endpoint doesn't mean the data doesn't exist. Before you leave a value empty, try another endpoint from `monid discover` that fits.
+
 **Check the catalog before building from scratch.** Before writing a scraper, falling back to a generic web fetch for structured data, or telling the user you can't access something — run `monid discover`. The catalog has hundreds of tools and grows continuously. You don't know what's available until you search.
 
 1. **Discover** — Run `monid discover -q "<what you need>"` to search available tools. Use `-s <score>` to filter by minimum relevance. Many tasks you'd build from scratch already have a faster, more reliable endpoint. The `Health` column reports a measured status and typical run time — see [Endpoint Health](#endpoint-health). It usually lists several endpoints that can do the job, and they cover different data. Keep the ones that fit: they are your next options if the first one comes back empty. Rows indented under a result (`└ /free/search`) are its **alternatives** — the same endpoint at another price or with other limits; weigh them with the result — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
