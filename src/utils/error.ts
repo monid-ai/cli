@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { WEB_BASE_URL } from '../config/constants.js';
 import { PollTimeoutError } from './poll.js';
-import { formatHints } from '../output/format.js';
+import { formatHints, saveRun } from '../output/format.js';
 import { isTerminalRunStatus, type RunStatus } from '../api/types.js';
 
 /** What a failed call knows beyond its HTTP status. */
@@ -122,8 +122,11 @@ export function friendlyMessage(err: MonidError): string {
  * while handles (spinner, stdin, fetch sockets) are still closing trips the
  * libuv `UV_HANDLE_CLOSING` assertion on Windows. Callers must return after
  * calling it; the process exits on its own once the event loop drains.
+ *
+ * `savePath` (--save) gets the same `{ error }` document --json prints, so
+ * the file says this call failed instead of keeping an earlier call's run.
  */
-export function handleError(err: unknown, json: boolean = false): void {
+export function handleError(err: unknown, json: boolean = false, savePath?: string): void {
   let code = 'UNKNOWN';
   let message: string;
   let context: RunErrorContext = {};
@@ -138,12 +141,14 @@ export function handleError(err: unknown, json: boolean = false): void {
     message = String(err);
   }
 
+  const out: Record<string, unknown> = { code, message };
+  if (context.runId) out.runId = context.runId;
+  if (context.status) out.status = context.status;
+  if (context.hints) out.hints = context.hints;
+
   if (json) {
-    const out: Record<string, unknown> = { code, message };
-    if (context.runId) out.runId = context.runId;
-    if (context.status) out.status = context.status;
-    if (context.hints) out.hints = context.hints;
-    console.log(JSON.stringify({ error: out }, null, 2));
+    const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };
+    console.log(JSON.stringify(doc, null, 2));
     process.exitCode = 1;
     return;
   }
@@ -178,5 +183,6 @@ export function handleError(err: unknown, json: boolean = false): void {
   // stdout stays clean.
   formatHints(context.hints, console.error);
 
+  if (savePath) saveRun({ error: out }, savePath);
   process.exitCode = 1;
 }

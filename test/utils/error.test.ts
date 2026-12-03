@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { handleError, MonidError, withRunContext } from '../../src/utils/error.js';
 import { PollTimeoutError } from '../../src/utils/poll.js';
 
@@ -127,5 +130,17 @@ describe('handleError', () => {
     const text = errSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
     expect(text.match(/monid topup/g)?.length).toBe(1);
     expect(text).not.toContain('app.monid.ai/wallet');
+  });
+
+  it('--save writes the error hints into the saved { error } file too', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'monid-save-'));
+    const path = join(dir, 'run.json');
+    try {
+      const hints = { 'find the right endpoint': "monid discover -q 'tinyfish /serch'" };
+      handleError(new MonidError('NOT_FOUND', 'Endpoint not found', 404, { hints }), false, path);
+      expect(JSON.parse(readFileSync(path, 'utf-8')).error.hints).toEqual(hints);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
