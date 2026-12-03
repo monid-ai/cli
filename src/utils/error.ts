@@ -55,8 +55,10 @@ export class MonidError extends Error {
  * Only a body with no message (a gateway page) gets the dashboard link.
  */
 export function insufficientFundsMessage(err: MonidError): string {
-  return err.message && err.message !== 'HTTP 402'
-    ? err.message
+  if (err.message && err.message !== 'HTTP 402') return err.message;
+  // No message, but the hint names the action: don't add a second one.
+  return err.hints?.['top up the wallet']
+    ? 'Not enough wallet balance.'
     : `Not enough wallet balance. Top up at ${WEB_BASE_URL}/wallet.`;
 }
 

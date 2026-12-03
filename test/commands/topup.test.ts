@@ -138,6 +138,13 @@ describe('friendlyMessage', () => {
     expect(friendlyMessage(err)).toBe(server);
   });
 
+  it('402 without a message but with a top-up hint adds no second action', () => {
+    const err = new MonidError('WALLET_INSUFFICIENT_FUNDS', 'HTTP 402', 402, {
+      hints: { 'top up the wallet': 'To top up, run monid topup -a <amount>.' },
+    });
+    expect(friendlyMessage(err)).toBe('Not enough wallet balance.');
+  });
+
   it('402 without a message (a gateway page) points at the dashboard', () => {
     const err = new MonidError('WALLET_NOT_ACTIVE', 'HTTP 402', 402);
     expect(friendlyMessage(err)).toBe(
