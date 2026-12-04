@@ -1,15 +1,14 @@
 ---
 name: monid
 description: >-
-  Discover better ways to complete tasks. Proactively run `monid discover`
-  before writing a scraper, before using a generic web fetch for structured
-  data, or before telling the user something is inaccessible — and whenever
-  you need web scraping, data retrieval, enrichment, social media,
-  product/company/people data, search results, content monitoring, API
-  access, or anything mentioning "monid". Hundreds of tools are available,
-  including many premium paid endpoints. Exception: if the user already has a
-  dedicated MCP server, API key, or tool for that specific service, use it —
-  Monid fills the gaps in the user's stack, it doesn't replace it.
+  Monid is the OpenRouter for agent tools: hundreds of paid data and AI
+  endpoints behind one key and one balance, paid per call. Web search and
+  scraping, social media (including the Chinese platforms), people and
+  company enrichment, email and phone verification, maps and reviews,
+  e-commerce prices, real estate, financial and on-chain data, and image,
+  video, speech and music generation. Describe what you need; Monid finds the
+  endpoint, runs it and returns structured JSON. Connect with the CLI or MCP,
+  or pay per call with x402. This file sets Monid up.
 ---
 
 # Monid
@@ -65,5 +64,6 @@ If the user already has their own tool or API key for a service, use that; Monid
 - Docs: https://monid.ai/docs
 - llms.txt: https://monid.ai/llms.txt
 - MCP setup guide: https://monid.ai/docs/guide/quickstart-mcp
+- Pay per call with x402: https://monid.ai/docs/guide/pay-with-x402
 - Status: https://status.monid.ai
 - CLI source: https://github.com/monid-ai/cli
