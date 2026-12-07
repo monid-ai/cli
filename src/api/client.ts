@@ -439,15 +439,24 @@ export function retryAfterSeconds(v: string | null, now: number = Date.now()): n
 
 /**
  * The rate-limit headers of a response (`RateLimit-Limit`, `RateLimit-Reset`,
- * `X-RateLimit-Scope`, ...), keyed by the suffix in lower case. Undefined when
- * there are none. `Retry-After` is handled by `retryAfterSeconds`.
+ * `X-RateLimit-Scope`, ...), keyed by the suffix in lower case. When both the
+ * standard and the `X-` header carry one suffix (`RateLimit-Limit` and
+ * `X-RateLimit-Limit`), the standard one keeps the bare key and the other is
+ * kept as `x-<suffix>`, so neither value is lost. Undefined when there are
+ * none. `Retry-After` is handled by `retryAfterSeconds`.
  */
 export function rateLimitHeaders(headers: Headers): Record<string, string> | undefined {
-  const out: Record<string, string> = {};
+  const standard: Record<string, string> = {};
+  const legacy: Record<string, string> = {};
   headers.forEach((value, name) => {
-    const m = /^(?:x-)?ratelimit-(.+)$/i.exec(name);
-    if (m) out[m[1].toLowerCase()] = value;
+    const m = /^(x-)?ratelimit-(.+)$/i.exec(name);
+    if (m) (m[1] ? legacy : standard)[m[2].toLowerCase()] = value;
   });
+  const out: Record<string, string> = { ...standard };
+  for (const [suffix, value] of Object.entries(legacy)) {
+    if (!(suffix in out)) out[suffix] = value;
+    else if (out[suffix] !== value) out[`x-${suffix}`] = value;
+  }
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

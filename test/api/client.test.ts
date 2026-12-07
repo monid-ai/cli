@@ -385,6 +385,18 @@ describe('MonidAPI rate limiting (429)', () => {
     expect((await caught(api.discover('x')))!.rateLimit).toBeUndefined();
   });
 
+  it('keeps both values when RateLimit-* and X-RateLimit-* share a suffix', async () => {
+    stub429({ 'RateLimit-Limit': '100', 'X-RateLimit-Limit': '10', 'X-RateLimit-Reset': '5' });
+    expect((await caught(api.discover('x')))!.rateLimit).toEqual({
+      limit: '100',
+      'x-limit': '10',
+      reset: '5',
+    });
+    // Same value under both names: one key.
+    stub429({ 'RateLimit-Limit': '60', 'X-RateLimit-Limit': '60' });
+    expect((await caught(api.discover('x')))!.rateLimit).toEqual({ limit: '60' });
+  });
+
   it('labels discover / inspect by command, other calls by route', async () => {
     stub429({ 'Retry-After': '5' });
     expect((await caught(api.discover('x')))!.limitedOn).toBe('discover');
