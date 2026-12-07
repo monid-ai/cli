@@ -6,11 +6,13 @@ import { topupCommand } from './commands/topup.js';
 import { keysCommand } from './commands/keys/index.js';
 import { discoverCommand } from './commands/discover.js';
 import { inspectCommand } from './commands/inspect.js';
+import { tagsCommand } from './commands/tags.js';
 import { runCommand } from './commands/run.js';
 import { runsCommand } from './commands/runs/index.js';
 import { resourcesCommand } from './commands/resources/index.js';
 import { whoamiCommand } from './commands/whoami.js';
 import { setupCommand } from './commands/setup.js';
+import { skillCommand } from './commands/skill/index.js';
 import { generateSessionIdCommand } from './commands/generate-session-id.js';
 import { feedbackCommand } from './commands/feedback.js';
 import { disputeCommand } from './commands/dispute.js';
@@ -30,12 +32,14 @@ const cli = new Command()
     this.showHelp();
   })
   .command('discover', discoverCommand)
+  .command('tags', tagsCommand)
   .command('inspect', inspectCommand)
   .command('run', runCommand)
   .command('runs', runsCommand)
   .command('resources', resourcesCommand)
   .command('whoami', whoamiCommand)
   .command('setup', setupCommand)
+  .command('skill', skillCommand)
   .command('balance', balanceCommand)
   .command('topup', topupCommand)
   .command('wallet', walletCommand)
