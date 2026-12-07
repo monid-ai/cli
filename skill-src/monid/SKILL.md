@@ -620,7 +620,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
   monid run -p some-provider -e '/users/{userId}/posts' --path '{\"userId\": \"12345\"}' --query '{\"limit\": 10}' -w -o out.json
   ```
 
-  The same escaping works for `-i`. Don't add it in bash, zsh, Git Bash or PowerShell 7.3+, where the plain `'{"key": "value"}'` form is right.
+  The same escaping works for `-i`. Don't add it in bash, zsh or Git Bash, where the plain `'{"key": "value"}'` form is right. PowerShell 7.3+ also takes the plain form when it runs the npm `monid.ps1` shim (the default); if inline JSON still fails there, for example because only `monid.cmd` is installed, pass the body with `-f`.
 
 **"Feedback is not available for this workspace yet."** — `monid feedback` isn't enabled for this workspace. Don't retry; continue without it.
 
