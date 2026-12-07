@@ -32,10 +32,12 @@ export const runCommand = new Command()
   .option('--path <path:string>', 'Path parameters JSON string.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
   .option('-o, --output <file:string>', 'Write the result body to a file.')
+  .option('--raw', 'With -o, write the file itself (the image or audio, or the page text) instead of the JSON around it.', { depends: ['output'] })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
+    const raw = options.raw as boolean | undefined;
     const input = options.input as string | undefined;
     const inputFile = options.inputFile as string | undefined;
     const queryRaw = options.query as string | undefined;
@@ -108,7 +110,7 @@ export const runCommand = new Command()
         const updateInfo = await config.getUpdateInfo();
         if (json) {
           const doc = save ? saveRun(runRes, save, true) : runRes;
-          const saved = output ? await writeRunOutputJson(doc, output) : doc;
+          const saved = output ? await writeRunOutputJson(doc, output, raw) : doc;
           const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
           console.log(JSON.stringify(out, null, 2));
         } else {
@@ -129,7 +131,7 @@ export const runCommand = new Command()
         if (save && !json) saveRun(runRes, save);
         savedRun = true;
         if (output && !json) {
-          await writeRunOutput(runRes, output);
+          await writeRunOutput(runRes, output, false, raw);
           if (!resolveOutput(runRes)) {
             const runIdArg = `'${runRes.runId.replace(/'/g, "'\\''")}'`;
             const outputArg = `'${output.replace(/'/g, "'\\''")}'`;
@@ -174,7 +176,7 @@ export const runCommand = new Command()
 
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
-        const saved = output ? await writeRunOutputJson(doc, output) : doc;
+        const saved = output ? await writeRunOutputJson(doc, output, raw) : doc;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -199,7 +201,7 @@ export const runCommand = new Command()
       // Write the --save and -o files if requested (JSON mode wrote them above)
       if (save && !json) saveRun(result, save);
       savedRun = true;
-      if (output && !json) await writeRunOutput(result, output);
+      if (output && !json) await writeRunOutput(result, output, false, raw);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
 

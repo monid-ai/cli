@@ -495,6 +495,8 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
 **Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
+**Saving the file itself.** Some endpoints return a file (a screenshot, audio) as a short-lived download link inside the output, or a page as text under a JSON key (`markdown`, `html`). Add `--raw` to `-o` to write that file instead of the JSON: `monid run -p <provider> -e <endpoint> -i '<input-json>' -w -o shot.png --raw`. `--raw` saves the one file the output links to (downloaded), else its one text field. If the output has several files or no clear text field, nothing is written, the command exits 1 and says so (`outputError` with `--json`); save without `--raw` then. A link lasts about an hour: re-run `monid runs get -r <runId> -o <file> --raw` for a fresh one while the file is retained.
+
 ---
 
 ## Feedback

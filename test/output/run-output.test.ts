@@ -159,3 +159,76 @@ describe('writeRunOutput downloads an overflowed body', () => {
     expect(process.exitCode).toBe(1);
   });
 });
+
+describe('writeRunOutput with raw', () => {
+  const realFetch = globalThis.fetch;
+  const origLog = console.log;
+  let calls: string[] = [];
+  let lines: string[] = [];
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x10]);
+  const image = { ...envelope, content_type: 'image/png' };
+
+  function stubFetch(): void {
+    calls = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response(png);
+    }) as typeof fetch;
+  }
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    console.log = origLog;
+    process.exitCode = 0;
+  });
+
+  it('saves the bytes of the one file in the output, next to provider fields', async () => {
+    stubFetch();
+    const path = join(dir, 'shot.png');
+    await writeRunOutput(makeRun({ output: { width: 1440, image } }), path, true, true);
+    expect(calls).toEqual([image.download_link]);
+    expect([...readFileSync(path)]).toEqual([...png]);
+    expect(tempFilesOf(path)).toEqual([]);
+  });
+
+  it('saves the text of the one text field, not the JSON around it', async () => {
+    const path = join(dir, 'page.md');
+    await writeRunOutput(makeRun({ output: { markdown: '# Pricing\n\n$9/mo', token_usage: 3 } }), path, true, true);
+    expect(readFileSync(path, 'utf-8')).toBe('# Pricing\n\n$9/mo');
+    const both = join(dir, 'page2.md');
+    await writeRunOutput(makeRun({ output: { markdown: '# A', url: 'https://x.example' } }), both, true, true);
+    expect(readFileSync(both, 'utf-8')).toBe('# A');
+  });
+
+  it('still downloads an overflowed body', async () => {
+    stubFetch();
+    const path = join(dir, 'raw-overflow.json');
+    await writeRunOutput(makeRun({ output: { data: envelope } }), path, true, true);
+    expect(calls).toEqual([envelope.download_link]);
+  });
+
+  it('writes nothing and exits 1 when the output is not one file or one text field', async () => {
+    stubFetch();
+    lines = [];
+    console.log = (...a: unknown[]) => void lines.push(a.join(' '));
+    const path = join(dir, 'ambiguous.bin');
+    await writeRunOutput(makeRun({ output: { items: [1, 2], count: 2 } }), path, false, true);
+    expect(existsSync(path)).toBe(false);
+    expect(lines.join('\n')).toContain('--raw needs an output with one file link or one text field');
+    expect(process.exitCode).toBe(1);
+
+    process.exitCode = 0;
+    const two = await writeRunOutputJson(makeRun({ output: { a: image, b: image } }), path, true);
+    expect('outputError' in two && two.outputError.message).toContain('found 2 (a, b)');
+    expect(existsSync(path)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('without raw keeps saving the JSON, as before', async () => {
+    stubFetch();
+    const path = join(dir, 'no-raw.json');
+    const output = { width: 1440, image };
+    await writeRunOutput(makeRun({ output }), path, true);
+    expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual(output);
+    expect(calls).toEqual([]);
+  });
+});

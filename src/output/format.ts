@@ -457,7 +457,11 @@ export function findOverflowLink(output: Record<string, unknown> | undefined): s
   if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined;
   const values = Object.values(output);
   if (values.length !== 1) return undefined;
-  const value = values[0];
+  return envelopeLink(values[0]);
+}
+
+/** The download link of a value that is exactly the file envelope on our file store, else undefined. */
+function envelopeLink(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const env = value as Record<string, unknown>;
   if (!Object.keys(env).every((k) => OVERFLOW_KEYS.includes(k))) return undefined;
@@ -466,8 +470,44 @@ export function findOverflowLink(output: Record<string, unknown> | undefined): s
   return typeof env.download_link === 'string' && isSfsLink(env.download_link) ? env.download_link : undefined;
 }
 
+/** Text fields worth saving as the file when an output has several. */
+const RAW_TEXT_KEYS = ['markdown', 'html', 'page', 'text', 'content'];
+
+type RawContent = { link: string } | { text: string };
+
+/**
+ * What `-o --raw` saves: the file itself rather than the JSON around it.
+ * The output's one file link (an image or audio artifact next to provider
+ * fields, or the overflowed body), else its one text field (a page as
+ * Markdown or HTML). Throws RawOutputError when it is not one thing.
+ *
+ * Exported for tests.
+ */
+export function findRawContent(output: Record<string, unknown>): RawContent {
+  const links = Object.entries(output).flatMap(([k, v]) => {
+    const link = envelopeLink(v);
+    return link ? [[k, link] as const] : [];
+  });
+  if (links.length === 1) return { link: links[0]![1] };
+  if (links.length > 1) {
+    throw new RawOutputError(
+      `--raw needs one file in the output, found ${links.length} (${links.map(([k]) => k).join(', ')}); drop --raw to save the JSON.`,
+    );
+  }
+  const texts = Object.entries(output).filter((e): e is [string, string] => typeof e[1] === 'string');
+  const named = texts.filter(([k]) => RAW_TEXT_KEYS.includes(k));
+  const pick = texts.length === 1 ? texts : named.length === 1 ? named : undefined;
+  if (pick) return { text: pick[0]![1] };
+  throw new RawOutputError(
+    `--raw needs an output with one file link or one text field; this one has ${Object.keys(output).join(', ') || 'no fields'}. Drop --raw to save the JSON.`,
+  );
+}
+
 /** The body could not be downloaded; the file holds its download link instead. */
 export class OutputDownloadError extends Error {}
+
+/** `--raw` was given but the output is not one file or one text field; nothing was written. */
+export class RawOutputError extends Error {}
 
 /** Generous: a body can be tens of MB. A hung download must not hang the CLI. */
 const DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -481,9 +521,20 @@ function uniquePartPath(path: string): string {
   return `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
 }
 
-/** Write the output to `path`: the body itself, downloaded when it overflowed. */
-async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<void> {
-  const link = findOverflowLink(output);
+/**
+ * Write the output to `path`: the body itself, downloaded when it overflowed.
+ * With `raw`, the file or text inside the output instead of its JSON.
+ */
+async function saveRunOutput(output: Record<string, unknown>, path: string, raw?: boolean): Promise<void> {
+  let link = findOverflowLink(output);
+  if (!link && raw) {
+    const content = findRawContent(output);
+    if ('text' in content) {
+      writeFileSync(path, content.text);
+      return;
+    }
+    link = content.link;
+  }
   if (!link) {
     writeFileSync(path, JSON.stringify(output, null, 2));
     return;
@@ -516,6 +567,7 @@ export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
   json?: boolean,
+  raw?: boolean,
 ): Promise<void> {
   const output = resolveOutput(data);
   if (!output) {
@@ -525,9 +577,9 @@ export async function writeRunOutput(
     return;
   }
   try {
-    await saveRunOutput(output, path);
+    await saveRunOutput(output, path, raw);
   } catch (err) {
-    if (json || !(err instanceof OutputDownloadError)) throw err;
+    if (json || !(err instanceof OutputDownloadError || err instanceof RawOutputError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
     return;
@@ -542,9 +594,10 @@ export async function writeRunOutput(
 export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>>(
   data: T,
   path: string,
+  raw?: boolean,
 ): Promise<T | (T & { outputError: { path: string; message: string } })> {
   try {
-    await writeRunOutput(data, path, true);
+    await writeRunOutput(data, path, true, raw);
     return data;
   } catch (err) {
     process.exitCode = 1;

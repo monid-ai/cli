@@ -460,3 +460,32 @@ describe('a failed call writes its error to --save', () => {
     expect(process.exitCode).toBe(1);
   });
 });
+
+describe('monid run -o --raw', () => {
+  it('saves the screenshot bytes, not the JSON with its link', async () => {
+    const outputPath = join(dir, 'shot.png');
+    const image = { ...envelope, content_type: 'image/png' };
+    const bytes = 'PNGBYTES\u0000\u0001';
+    replies['POST /v1/run'] = { status: 200, body: completed(200, { output: { width: 1440, image } }) };
+    replies[image.download_link] = { status: 200, body: bytes };
+
+    await monid([...RUN, '-o', outputPath, '--raw', '-j']);
+
+    expect(readFileSync(outputPath, 'utf-8')).toBe(bytes);
+    expect(requests).toEqual(['POST /v1/run', image.download_link]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('saves a page as Markdown, and without --raw still saves the JSON', async () => {
+    const rawPath = join(dir, 'page.md');
+    const jsonPath = join(dir, 'page.json');
+    const output = { markdown: '# Pricing', token_usage: 2 };
+    replies['POST /v1/run'] = { status: 200, body: completed(200, { output }) };
+
+    await monid([...RUN, '-o', rawPath, '--raw', '-j']);
+    await monid([...RUN, '-o', jsonPath, '-j']);
+
+    expect(readFileSync(rawPath, 'utf-8')).toBe('# Pricing');
+    expect(JSON.parse(readFileSync(jsonPath, 'utf-8'))).toEqual(output);
+  });
+});
