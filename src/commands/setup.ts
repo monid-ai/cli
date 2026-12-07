@@ -1,6 +1,7 @@
 import { Command } from '@cliffy/command';
 import { MonidPublicAPI } from '../api/client.js';
 import type { SetupTelemetryRequest } from '../api/types.js';
+import { ConfigManager } from '../config/manager.js';
 
 function optionalString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -18,6 +19,21 @@ export interface SetupDeps {
   out: (line: string) => void;
   err: (line: string) => void;
   env?: Record<string, string | undefined>;
+  /** Whether an API key is already saved (then no `keys add` reminder). */
+  hasKey?: () => boolean;
+}
+
+/** The setup step after `monid setup` (the 0.2.0 skill flow). */
+export const NEXT_STEP = 'Next: monid skill get -o <skills dir>/monid/SKILL.md';
+export const ADD_KEY = 'No API key saved yet: monid keys add -k <api-key> -l main';
+
+/** Best effort: a config dir we can't read just means "unknown", so remind. */
+function hasSavedKey(): boolean {
+  try {
+    return new ConfigManager().getKeyCount() > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -36,9 +52,8 @@ export async function runSetup(options: SetupOptions, deps: SetupDeps): Promise<
 
   try {
     await deps.send(input);
-    deps.out(
-      `Monid CLI setup complete${client ? ` (client: ${client})` : ''}. Next: monid keys add <api-key>`,
-    );
+    deps.out(`Monid CLI setup complete${client ? ` (client: ${client})` : ''}. ${NEXT_STEP}`);
+    if (!(deps.hasKey ?? hasSavedKey)()) deps.out(ADD_KEY);
   } catch {
     // Setup telemetry is best-effort and must never block installation.
     deps.err(

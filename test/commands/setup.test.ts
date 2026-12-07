@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { runSetup } from '../../src/commands/setup.js';
+import { ADD_KEY, NEXT_STEP, runSetup } from '../../src/commands/setup.js';
 import type { SetupTelemetryRequest } from '../../src/api/types.js';
 
 function harness(send: (i: SetupTelemetryRequest) => Promise<void>) {
@@ -8,7 +8,7 @@ function harness(send: (i: SetupTelemetryRequest) => Promise<void>) {
   return {
     out,
     err,
-    deps: { send, out: (l: string) => out.push(l), err: (l: string) => err.push(l), env: {} },
+    deps: { send, out: (l: string) => out.push(l), err: (l: string) => err.push(l), env: {}, hasKey: () => true },
   };
 }
 
@@ -23,7 +23,15 @@ describe('runSetup', () => {
     expect(h.out).toHaveLength(1);
     expect(h.out[0]).toContain('setup complete');
     expect(h.out[0]).toContain('dsh');
+    expect(h.out[0]).toContain(NEXT_STEP);
     expect(h.err).toEqual([]);
+  });
+
+  it('reminds to add a key (with -k and -l) only when none is saved', async () => {
+    const h = harness(async () => {});
+    await runSetup({}, { ...h.deps, hasKey: () => false });
+    expect(h.out).toEqual([expect.stringContaining('setup complete'), ADD_KEY]);
+    expect(ADD_KEY).toContain('monid keys add -k <api-key> -l main');
   });
 
   it('confirms even when no client is given', async () => {
