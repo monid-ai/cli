@@ -38,6 +38,16 @@ describe('isNewerVersion', () => {
   });
 });
 
+describe('getUpdateMessage', () => {
+  it('updates with npm install @latest and no longer sends agents to download the skill', () => {
+    // The skill ships in the package now; its Setup steps write it out with `monid skill get`.
+    expect(getUpdateMessage(info)).toEqual([
+      'Update available: 1.0.0 → 1.1.0.',
+      'Run `npm install -g @monid-ai/cli@latest` to update monid-cli.',
+    ]);
+  });
+});
+
 describe('applyUpdateNote', () => {
   it('adds a notes array to a plain object', () => {
     const out = applyUpdateNote({ foo: 'bar' }, info) as Record<string, unknown>;

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const skill = readFileSync(join(import.meta.dir, '../skills/monid/SKILL.md'), 'utf-8');
+const skill = readFileSync(join(import.meta.dir, '../skill-src/monid/SKILL.md'), 'utf-8');
 
 describe('SKILL.md Windows Git Bash guidance', () => {
   it('tells agents to set MSYS_NO_PATHCONV=1 in Workflow, before Troubleshooting', () => {
@@ -17,9 +17,10 @@ describe('SKILL.md Windows Git Bash guidance', () => {
     expect(mention).toBeLessThan(troubleshooting);
   });
 
-  it('names both -e and -o as affected arguments', () => {
+  it('names -e as affected and says -o/-f need relative or Windows paths with it set', () => {
     const workflow = skill.slice(skill.indexOf('\n## Workflow'), skill.indexOf('```bash', skill.indexOf('\n## Workflow')));
     expect(workflow).toContain('-e /');
-    expect(workflow).toContain('-o /');
+    expect(workflow).toContain('relative path');
+    expect(workflow).toContain('-o C:/');
   });
 });
