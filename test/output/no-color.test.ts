@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'bun:test';
+import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
+import { getColorEnabled, setColorEnabled } from '@jsr/std__fmt/colors';
 import { applyNoColor, colorDisabled } from '../../src/output/no-color.js';
 
 const ANSI = /\x1b\[/;
-const entry = new URL('../../src/index.ts', import.meta.url).pathname;
+// fileURLToPath, not .pathname: a checkout path with spaces must not stay %20.
+const entry = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
 
 async function monid(args: string[], env: Record<string, string>): Promise<string> {
   const base: Record<string, string> = {};
@@ -15,8 +18,14 @@ async function monid(args: string[], env: Record<string, string>): Promise<strin
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const out = await new Response(proc.stdout).text();
-  await proc.exited;
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  // A crashed CLI prints nothing, which would pass every "no ANSI" check.
+  if (code !== 0) throw new Error(`monid ${args.join(' ')} exited ${code}: ${err}`);
+  if (!out.trim()) throw new Error(`monid ${args.join(' ')} printed nothing`);
   return out;
 }
 
@@ -34,6 +43,7 @@ describe('colorDisabled', () => {
 describe('applyNoColor', () => {
   it('turns chalk off when NO_COLOR is set', () => {
     const before = chalk.level;
+    const fmtBefore = getColorEnabled();
     chalk.level = 1;
     try {
       expect(applyNoColor({})).toBe(false);
@@ -41,7 +51,9 @@ describe('applyNoColor', () => {
       expect(applyNoColor({ NO_COLOR: '1' })).toBe(true);
       expect(chalk.red('x')).toBe('x');
     } finally {
+      // Both are process-wide; don't leak "color off" into later tests.
       chalk.level = before;
+      setColorEnabled(fmtBefore);
     }
   });
 });
