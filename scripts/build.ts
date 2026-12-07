@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const outdir = './dist';
@@ -25,6 +25,23 @@ if (!result.success) {
   }
   process.exit(1);
 }
+
+// Ship the main skill inside the package, stamped with this package version.
+// It must happen here: CI's explicit `bun run build` still sees version 0.0.0,
+// and the real version only lands when `npm publish` runs prepublishOnly,
+// which builds again.
+const skillTemplate = readFileSync('./skill-src/monid/SKILL.md', 'utf-8');
+const versionPlaceholder = '  version: "0.0.0"';
+if (skillTemplate.split(versionPlaceholder).length !== 2) {
+  console.error(`Build failed: skill-src/monid/SKILL.md must contain '${versionPlaceholder.trim()}' exactly once.`);
+  process.exit(1);
+}
+const skillDir = join(outdir, 'skills', 'monid');
+mkdirSync(skillDir, { recursive: true });
+writeFileSync(
+  join(skillDir, 'SKILL.md'),
+  skillTemplate.replace(versionPlaceholder, `  version: "${pkg.version}"`),
+);
 
 // Prepend shebang to the output file
 const outFile = join(outdir, 'index.js');

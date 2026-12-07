@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const skill = readFileSync(
-  fileURLToPath(new URL('../skills/monid/SKILL.md', import.meta.url)),
+  fileURLToPath(new URL('../skill-src/monid/SKILL.md', import.meta.url)),
   'utf-8',
 );
 
@@ -15,9 +15,9 @@ describe('SKILL.md Windows PowerShell guidance', () => {
     expect(skill).toContain('`Invalid JSON input` / `Invalid JSON for --query` on Windows PowerShell');
   });
 
-  it('points body input at -f and warns about the byte-order mark', () => {
+  it('points body input at -f and warns about UTF-16', () => {
     expect(section).toContain('-f params.json');
-    expect(section).toContain('byte-order mark');
+    expect(section).toContain('UTF-16');
   });
 
   it('shows backslash-escaped quotes for --query and --path', () => {
