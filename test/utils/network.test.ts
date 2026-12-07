@@ -35,6 +35,10 @@ describe('configureNetwork', () => {
     const b = deps({ env: { NODE_OPTIONS: '--no-network-family-autoselection' } });
     configureNetwork(b.d);
     expect(b.calls.family).toEqual([]);
+    // Node also accepts underscores in flag names.
+    const c = deps({ execArgv: ['--network_family_autoselection_attempt_timeout=500'] });
+    configureNetwork(c.d);
+    expect(c.calls.timeout).toEqual([]);
   });
 
   it('turns on env proxy support when a proxy variable is set', () => {
@@ -76,9 +80,20 @@ describe('networkEnvHint', () => {
     expect(h).toContain('NODE_EXTRA_CA_CERTS');
   });
 
-  it('explains an ignored proxy on a Node that cannot apply it', () => {
+  it('explains an ignored proxy on a Node that cannot apply it, with the right versions', () => {
     const h = networkEnvHint(failed('ETIMEDOUT'), { HTTPS_PROXY: 'http://p:1' }, false);
     expect(h).toContain('ignores it for fetch');
+    expect(h).toContain('24.14+');
+    expect(h).not.toContain('24.5+');
+  });
+
+  it("finds a timeout inside an AggregateError's errors (happy eyeballs)", () => {
+    const err = (code: string) => Object.assign(new Error(code), { code });
+    const agg = Object.assign(new AggregateError([err('ENETUNREACH'), err('ETIMEDOUT')], ''), {
+      code: 'ENETUNREACH',
+    });
+    const h = networkEnvHint(new TypeError('fetch failed', { cause: agg }), {}, true);
+    expect(h).toContain('ipv4first');
   });
 
   it('suggests proxy / IPv4 checks for plain timeouts and DNS failures', () => {

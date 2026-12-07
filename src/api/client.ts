@@ -423,11 +423,20 @@ export function networkEnvHint(
 ): string {
   const codes: string[] = [];
   const msgs: string[] = [];
-  for (let e: unknown = cause, i = 0; e instanceof Error && i < 4; i++) {
+  // Walk `cause` AND an AggregateError's `errors`: Node's happy eyeballs
+  // reports one failure per address, and the first one's code (e.g.
+  // ENETUNREACH on IPv6) can hide a later ETIMEDOUT. Bounded, no cycles.
+  const queue: unknown[] = [cause];
+  const seen = new Set<unknown>();
+  while (queue.length > 0 && seen.size < 16) {
+    const e = queue.shift();
+    if (!(e instanceof Error) || seen.has(e)) continue;
+    seen.add(e);
     const code = (e as Error & { code?: string }).code;
     if (code) codes.push(code);
     msgs.push(e.message);
-    e = (e as Error & { cause?: unknown }).cause;
+    queue.push((e as Error & { cause?: unknown }).cause);
+    if (e instanceof AggregateError) queue.push(...e.errors);
   }
   const text = msgs.join(' ');
   const has = (...c: string[]) => c.some((x) => codes.includes(x));
@@ -446,11 +455,11 @@ export function networkEnvHint(
     if (hasProxyEnv(env) && env.NODE_USE_ENV_PROXY !== '1' && !proxyInProcess) {
       return (
         'A proxy variable (HTTPS_PROXY/HTTP_PROXY) is set but this Node ignores it for fetch; ' +
-        'upgrade to Node 22.21+/24.5+, which the CLI then configures itself, or start it with NODE_USE_ENV_PROXY=1 on Node 24.0+.'
+        'upgrade to Node 24.14+ (or 25.4+), which the CLI then configures itself, or start it with NODE_USE_ENV_PROXY=1 (Node 22.21+ or 24.0+).'
       );
     }
     return (
-      'If curl reaches the API from this host, check for a proxy (set HTTPS_PROXY and NODE_USE_ENV_PROXY=1) ' +
+      'If curl reaches the API from this host, check for a proxy (set HTTPS_PROXY, plus NODE_USE_ENV_PROXY=1 on Node 22.21+/24.0+) ' +
       'or a broken IPv6 route (try NODE_OPTIONS=--dns-result-order=ipv4first).'
     );
   }

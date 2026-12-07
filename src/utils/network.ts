@@ -20,7 +20,7 @@ export interface NetworkDeps {
   execArgv: readonly string[];
   setAutoSelectFamily: (enabled: boolean) => void;
   setAttemptTimeout: (ms: number) => void;
-  /** Node >= 22.21 / 24.5 only; undefined on older Node. */
+  /** Node >= 24.14 / 25.4 only (no 22.x backport); undefined on older Node. */
   setGlobalProxyFromEnv?: () => unknown;
 }
 
@@ -64,7 +64,9 @@ export function hasProxyEnv(env: NodeJS.ProcessEnv): boolean {
  *   https://nodejs.org/api/http.html#httpsetglobalproxyfromenvproxyenv
  */
 export function configureNetwork(deps: NetworkDeps = defaultDeps()): void {
-  const flags = [...deps.execArgv, ...(deps.env.NODE_OPTIONS?.split(/\s+/) ?? [])];
+  // Node accepts `_` for `-` in flag names (`--network_family_autoselection`).
+  const flags = [...deps.execArgv, ...(deps.env.NODE_OPTIONS?.split(/\s+/) ?? [])]
+    .map((f) => f.replace(/_/g, '-'));
   const userTunedFamily = flags.some((f) => f.includes('network-family-autoselection'));
   if (!userTunedFamily) {
     try {
