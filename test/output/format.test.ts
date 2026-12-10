@@ -96,3 +96,121 @@ describe('formatInspectResult tolerates missing fields', () => {
     expect(out).toContain('Query Params');
   });
 });
+
+// The live `monid inspect -p hunterio -e /email-finder -j` record (2026-12-01).
+// Its Input schema is long: before this order, Notes started at line 71 of
+// the human output, below what an agent sees through `inspect | head -50`.
+const HUNTER_EMAIL_FINDER = {
+  "provider": "hunterio",
+  "providerName": "Hunter",
+  "endpoint": "/email-finder",
+  "description": "Find the most likely email address from a person's name and their company.",
+  "summary": "Resolve a person (first/last or full name, or a LinkedIn handle) at a company (domain or name) into their most likely email address. Returns the address with a 0-100 confidence score, job title, company, LinkedIn/Twitter handles, phone number when known, public source URLs (up to 20), and an automatic deliverability verification (valid / accept_all / unknown). Supports a max_duration knob (3-20s) to trade latency for accuracy. The embedded verification block is the vendor's last check, so its date can be older than this request and its accept_all flag can differ from /email-verifier or another vendor's verdict: keep each verdict with its source and date. A no-find returns email: null and costs nothing. Suited for contact discovery, outreach list building, and completing a known person into a reachable address.",
+  "method": "GET",
+  "input": {
+    "queryParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Domain name, e.g. 'stripe.com'. Preferred over company — it skips the name-to-domain conversion."
+        },
+        "company": {
+          "type": "string",
+          "minLength": 3,
+          "description": "Company name, e.g. 'Stripe'. When both company and domain are given, domain wins."
+        },
+        "linkedin_handle": {
+          "description": "LinkedIn profile handle of the person. When given, the name fields are optional.",
+          "type": "string",
+          "minLength": 1
+        },
+        "first_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "last_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "full_name": {
+          "description": "The person's full name. first_name + last_name gives better results when available.",
+          "type": "string",
+          "minLength": 1
+        },
+        "max_duration": {
+          "description": "Max seconds upstream may spend refining the result (3-20, default 10). Longer is more accurate.",
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 20
+        }
+      },
+      "description": "Identify the company (domain, company, or linkedin_handle) and the person (first_name + last_name, or full_name — optional with linkedin_handle)."
+    }
+  },
+  "price": {
+    "type": "PER_RESULT",
+    "amount": {
+      "value": 0.0245,
+      "currency": "USD"
+    },
+    "notes": [
+      "Charged only when an address is found."
+    ]
+  },
+  "docUrl": "https://hunter.io/api-documentation/v2#email-finder",
+  "notes": [
+    "An address with `source_type: generated` and empty `sources` is inferred from the domain's address pattern, not found published. It can score in the high 90s with `verification.status: valid` and still be wrong."
+  ],
+  "tags": [
+    "no-markup"
+  ],
+  "categories": [
+    "hunterio",
+    "people-enrichment"
+  ],
+  "metrics": {
+    "status": "healthy",
+    "runTimeMs": {
+      "p50": 2671,
+      "p95": 11971
+    }
+  },
+  "hints": {
+    "find other endpoints": "monid discover -q '<QUERY>'",
+    "run this endpoint": "monid run -p hunterio -e /email-finder -i '<BODY>' --query '<QUERY_PARAMS>' --path '<PATH_PARAMS>'",
+    "list every address on the company's domain": "monid run -p hunterio -e /domain-search -i '<BODY>' --query '<QUERY_PARAMS>' --path '<PATH_PARAMS>'  # pass the domain to enumerate all published addresses"
+  }
+} as unknown as InspectResponse;
+
+describe('formatInspectResult section order', () => {
+  it('prints Notes and Hints right before Input, everything else in place', () => {
+    const lines: string[] = [];
+    const orig = console.log;
+    console.log = (...a: unknown[]) => {
+      lines.push(a.join(' '));
+    };
+    try {
+      formatInspectResult(HUNTER_EMAIL_FINDER);
+    } finally {
+      console.log = orig;
+    }
+    const headings = lines
+      .map((l) => l.replace(/\x1b\[[0-9;]*m/g, ''))
+      .filter((l) => /^[A-Z][A-Za-z ]*$/.test(l));
+    expect(headings).toEqual([
+      'Provider',
+      'Endpoint',
+      'Description',
+      'Summary',
+      'Pricing',
+      'Health',
+      'Notes',
+      'Hints',
+      'Input',
+      'Documentation',
+    ]);
+  });
+});
