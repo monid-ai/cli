@@ -381,15 +381,6 @@ describe('a failed call writes its error to --save', () => {
       error: { code: 'NETWORK_ERROR' },
     },
     {
-      name: 'a --wait timeout, naming the run and its status',
-      args: [...RUN, '-w', '1'],
-      setup: () => {
-        replies['POST /v1/run'] = { status: 202, body: { ...completed(200), status: 'RUNNING', providerResponse: undefined } };
-        replies[`GET /v1/runs/${RUN_ID}`] = { status: 200, body: { ...completed(200), status: 'RUNNING', providerResponse: undefined } };
-      },
-      error: { code: 'POLL_TIMEOUT', runId: RUN_ID, status: 'RUNNING' },
-    },
-    {
       name: 'runs get of an unknown run',
       args: ['runs', 'get', '-r', 'run-unknown'],
       setup: () => { replies['GET /v1/runs/run-unknown'] = { status: 404, body: { code: 404, message: 'Run not found' } }; },
@@ -416,6 +407,27 @@ describe('a failed call writes its error to --save', () => {
       expect(JSON.parse(out).error).toMatchObject(error);
       expect(process.exitCode).toBe(1);
     });
+  }
+
+  // A --wait that runs out is not a failure: the run is still going. --save
+  // records the last run document the poll got, without the pending fields.
+  const stillRunning = { ...completed(200), status: 'RUNNING', providerResponse: undefined };
+  for (const { name, args } of [
+    { name: 'run -w', args: [...RUN, '-w', '1'] },
+    { name: 'runs get -w', args: ['runs', 'get', '-r', RUN_ID, '-w', '1'] },
+  ]) {
+    for (const json of [false, true]) {
+      it(`${name}: a wait that runs out saves the still-running run${json ? ' (JSON mode)' : ''}`, async () => {
+        replies['POST /v1/run'] = { status: 202, body: stillRunning };
+        replies[`GET /v1/runs/${RUN_ID}`] = { status: 200, body: stillRunning };
+
+        const out = await monid([...args, '--save', savePath, ...(json ? ['-j'] : [])]);
+
+        expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(stillRunning, null, 2));
+        if (json) expect(JSON.parse(out).pending).toBe(true);
+        expect(process.exitCode ?? 0).toBe(0);
+      });
+    }
   }
 
   const finished = completed(200, { output: { email: 'a@b.co' } });
