@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { VERSION, SKILL_URL, NPM_REGISTRY_URL } from '../config/constants.js';
+import { VERSION, NPM_REGISTRY_URL } from '../config/constants.js';
 
 /** How long the registry check may take, headers AND body included. */
 export const UPDATE_FETCH_TIMEOUT_MS = 2000;
@@ -67,8 +67,7 @@ export function isNewerVersion(current: string, latest: string): boolean {
 export function getUpdateMessage(info: UpdateInfo): string[] {
 
   return [`Update available: ${info.currentVersion} \u2192 ${info.latestVersion}.`,
-    `Run \`npm update -g @monid-ai/cli\` to update monid-cli.`,
-    `Download the latest version of skill at ${SKILL_URL}.`];
+    `Run \`npm install -g @monid-ai/cli@latest\` to update monid-cli.`];
 }
 
 /**
