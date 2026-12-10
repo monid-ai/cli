@@ -52,6 +52,8 @@ npm install -g @monid-ai/cli@latest
 monid setup --client <agent-name-if-known> --email <email-if-already-provided>
 ```
 
+No npm, or `monid` is "not found" after installing? The setup skill at https://monid.ai/SKILL.md covers installing with another package manager or from the registry tarball, and fixing the PATH.
+
 `monid setup` completes CLI setup. Pass `--client` with your agent name if available, and `--email` only if the user already provided it in context or memory. Both flags are optional; omit unknown values and never ask for email just for setup.
 
 2. Write the skill that ships with the CLI over this one, and make sure it's enabled so it loads in future sessions. Pass `-o` the path of this `SKILL.md` itself: `monid/SKILL.md` under the directory you load skills from. Use the command; do not rewrite the file yourself.
