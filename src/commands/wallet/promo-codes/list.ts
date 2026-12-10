@@ -3,13 +3,13 @@ import { MonidAPI } from '../../../api/client.js';
 import { ConfigManager } from '../../../config/manager.js';
 import { handleError, MonidError } from '../../../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../../../utils/update-check.js';
-import { formatPromoCodesList } from '../../../output/format.js';
+import { formatPromoCodesList, withSignupCreditNote } from '../../../output/format.js';
 import { startSpinner, succeedSpinner, stopSpinner } from '../../../output/spinner.js';
 
 export const walletPromoCodesListCommand = new Command()
   .name('list')
   .description(
-    'List the promo codes this workspace has redeemed. The signup credit shows as "Signup credit (MONID-SIGNUP)".',
+    'List the promo codes this workspace has redeemed. The signup credit shows as "Signup credit (MONID-SIGNUP)"; one granted at signup can be missing, so redeem MONID-SIGNUP to check ("already redeemed" = it has it).',
   )
   .option('-l, --limit <limit:number>', 'Maximum number of codes to list.')
   .option('--cursor <cursor:string>', 'Pagination cursor.')
@@ -31,7 +31,7 @@ export const walletPromoCodesListCommand = new Command()
         startSpinner('Fetching promo codes...');
       }
 
-      const data = await api.listPromoCodes(limit, cursor);
+      const data = withSignupCreditNote(await api.listPromoCodes(limit, cursor));
       const updateInfo = await config.getUpdateInfo();
 
       if (json) {

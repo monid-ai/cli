@@ -498,6 +498,8 @@ export interface RedeemedPromoCode {
 export interface PromoCodesListResponse {
   items: RedeemedPromoCode[];
   cursor?: string;
+  /** Added by the CLI (not the API) when no signup credit is listed. */
+  notes?: string[];
 }
 
 export interface RedeemPromoCodeResponse {

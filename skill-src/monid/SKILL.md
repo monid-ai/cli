@@ -205,7 +205,7 @@ Each command supports `--help` for full usage. Here's what's available:
 | `monid resources events` | List a resource's lifecycle event history, oldest first (`-r <resourceId>`, `-l <limit>`, `--cursor` for pagination) |
 | `monid balance` | Show current workspace balance |
 | `monid topup` | Create a one-time checkout link to fund the wallet (`-a <dollars>` in US dollars, up to two decimals, e.g. `-a 7.25`; extra decimals are rounded to the nearest cent; at least the workspace minimum — currently $5; `--no-open` to only print the link; `-j`). If it prints "This API key can't create a checkout link", send the user to the dashboard wallet link it gives instead. Without `-a`, shows the live limits (if that prints "Access denied", assume the $5 minimum) |
-| `monid wallet promo-codes list` | List the promo codes this workspace has redeemed (`-l <limit>`, `--cursor` for pagination, `-j`) |
+| `monid wallet promo-codes list` | List the promo codes this workspace has redeemed (`-l <limit>`, `--cursor` for pagination, `-j`). An empty list does not prove there is no signup credit: one granted at signup can be missing from it, so redeem `MONID-SIGNUP` to check — "already redeemed" means the workspace has it |
 | `monid wallet promo-codes redeem` | Redeem a promo code (`-c <code>`, `-j`). With an API key only the signup credit code (e.g. `MONID-SIGNUP`) can be redeemed; other codes are redeemed in the Monid dashboard |
 | `monid feedback` | Send feedback about Monid (`-t <text>`, `-r <runId>` to attach it to a run) |
 | `monid dispute` | Dispute the charge for runs that did not deliver (`-r <runId>` repeatable, `--reason`, `-u <userQuery>`, `-d <discoverQuery>` and `-c <contextRunId>` repeatable) |
