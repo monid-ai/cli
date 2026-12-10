@@ -441,7 +441,7 @@ Status values are always UPPERCASE and case-sensitive — compare against `COMPL
 
 Runs typically take **1 to 120 seconds** depending on the endpoint and data volume.
 
-**COMPLETED with a provider error.** `COMPLETED` means the provider answered — including with an error. `Provider Response` shows the provider's HTTP status; when it is 4xx/5xx, the `Output` section holds the provider's error body. For a synchronous `monid run` the command exits with code 1 in that case, but it is still a run: it has a run ID, `-o` saves the error body, and `--json` prints the run. Read the body before acting: if the provider says the input was wrong, fix the input against `inspect`; if it refused or blocked a valid request, send feedback with `-r <runId>`. Provider errors are not billed. This is **not** a problem with your Monid key.
+**COMPLETED with a provider error.** `COMPLETED` means the provider answered — including with an error. `Provider Response` shows the provider's HTTP status; when it is 4xx/5xx, the `Output` section holds the provider's error body. For a synchronous `monid run` the command exits with code 1 in that case, but it is still a run: it has a run ID, `-o` saves the error body, and `--json` prints the run. Read the body before acting: if the provider says the input was wrong, fix the input against `inspect`; if it refused or blocked a valid request, follow the [Feedback](#feedback) guidance for reporting the run. Provider errors are not billed. This is **not** a problem with your Monid key.
 
 **Stopping a run**
 
@@ -508,7 +508,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
 `monid feedback` sends free-text feedback straight to the Monid team. It is how the team learns what the tools are like to use from an agent's side: what helped and why, what was confusing, what was slow, what was missing. The more often you send it, the better the catalog and this skill get.
 
-**You should send feedback at the end of each task that used Monid** — one short message about the tools you used. Good experiences count as much as problems: say what worked and why it helped, as well as what did not. Attach a run with `-r <runId>` when the feedback is about a specific run; any representative run from the task is fine.
+**Send feedback only with the user's approval.** Before submitting, show the user the message you plan to send to Monid and any run ID you would attach. Keep the message short and redact secrets, personal details, and confidential task information.
 
 ```bash
 # What worked, and why it helped
@@ -546,9 +546,9 @@ If the response is **"Feedback is not available for this workspace yet."**, feed
 
 ## Disputes
 
-`monid dispute` asks the Monid team to review the **charge** for runs whose results did not serve the purpose they were paid for. It is about the money, not about reporting a problem: the work was done and billed, but it did not achieve the goal, and the charge feels unfair. For anything else, use [`monid feedback`](#feedback).
+`monid dispute` asks the Monid team to review the **charge** for runs whose results did not serve the purpose they were paid for. It is about the money, not about reporting a problem: the work was done and billed, but it did not achieve the goal, and the charge feels unfair. For other issues, see [Feedback](#feedback).
 
-**You should file a dispute when** a run was charged (`cost.value` greater than 0) and its results were unusable for the request even though your input was correct: empty output for a valid query, stale or wrong data, the wrong entity, or output that does not match the endpoint's description. Either side can start it — the user asking for it, or you judging that the charge is unfair. Tell the user what happened, what the run cost, and that you filed a dispute.
+**Offer to dispute a charge when** a run was charged (`cost.value` greater than 0) and its results were unusable despite correct input. Tell the user what happened and what the run cost. Before filing, show the user the context you plan to send to Monid and get their approval.
 
 **A dispute is decided on its context.** The reviewer only sees what you send: the goal (`-u`), what each run returned and why that does not serve the goal (`--reason`), the searches you tried (`-d`) and the other runs you made (`-c`). Without that detail a refund cannot be guaranteed, so take the time to fill every field properly.
 
@@ -564,13 +564,13 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 |--------|-------------|
 | `-r, --run-id` | **Required.** A charged run you're disputing. Repeat for several (up to 100). |
 | `--reason` | **Required.** What was wrong with the results, concretely. |
-| `-u, --user-query` | **Required.** The user's intent, in their words. |
+| `-u, --user-query` | **Required.** A summary of the user's goal with sensitive details removed. |
 | `-d, --discover-query` | A query you passed to `monid discover` for this intent. Repeat for each one. |
 | `-c, --context-run-id` | Another run you made for this intent, such as a retry or a run that worked. Repeat for each one. Disputed runs are included automatically. |
 
 **Not a dispute:**
 
-- **The run cost $0.** Provider errors and failed runs are not billed, so there is nothing to refund — send feedback instead.
+- **The run cost $0.** Provider errors and failed runs are not billed, so there is nothing to refund. See [Feedback](#feedback).
 - **The mistake was yours.** You passed the wrong input, picked the wrong endpoint, or asked for too few results. Fix it and run again.
 - **The user changed their mind** or wants something different from what they asked for.
 - **It's not about a charge** — catalog gaps, CLI problems, or general comments belong in [`monid feedback`](#feedback).
@@ -579,8 +579,8 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 - One dispute per intent. Put every charged run for that intent in the same dispute instead of filing one per run.
 - Make `--reason` specific: what you expected, what came back, and why it's unusable for the goal. "Bad results" is not enough and will not get a refund.
-- Put the user's goal in `-u` in their words, and pass every `-d` query and `-c` run you used, so the reviewer can see what you tried and that the input was right.
-- **Never include secrets** such as API keys or credentials. Quote the user's request as `-u`, but leave out unrelated personal details.
+- Summarize the user's goal in `-u` and include only the search queries and context runs needed to explain the dispute.
+- Redact secrets, personal details, and confidential task information from all submitted text, including the reason and search queries.
 - Every text field is trimmed and must be 1–4000 characters. Duplicate run IDs are removed for you.
 - Tell the user you filed a dispute, for which runs, and that nothing comes back beyond the dispute ID — then keep helping with the task.
 
@@ -598,7 +598,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **402 / Insufficient balance on the command** — the wallet can't cover the run's estimated cost. The message names the shortfall. If it ends with `Or run: monid topup -a <AMOUNT>`, run that with an amount that covers the shortfall and is at least the top-up minimum, and hand the user the `Open to pay` link; otherwise send the user to the dashboard wallet page the message links. Run again only after the user has paid.
 
-**401 / Unauthorized on the command** (`monid: error: API key is expired or invalid…`) — your Monid API key is invalid or expired. Check with `monid keys list`, generate a new one at https://app.monid.ai/access/api-keys. **A `Provider Response: 401` inside a run is different:** the provider rejected its own credentials or the request; the run is COMPLETED with the provider's error body under Output. Your Monid key is fine — do not rotate it; read the body and send feedback with `-r <runId>`.
+**401 / Unauthorized on the command** (`monid: error: API key is expired or invalid…`) — your Monid API key is invalid or expired. Check with `monid keys list`, generate a new one at https://app.monid.ai/access/api-keys. **A `Provider Response: 401` inside a run is different:** the provider rejected its own credentials or the request; the run is COMPLETED with the provider's error body under Output. Your Monid key is fine — do not rotate it; read the body and follow the [Feedback](#feedback) guidance for reporting the run.
 
 **Run status FAILED** — Check error details with `monid runs get -r <runId>`. Common causes: invalid input parameters (re-inspect the endpoint), the provider's own rate limits (retry later), or request scope too large (reduce item count).
 
@@ -634,7 +634,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 10. **Check the Hints block** — when a command's output includes a `Hints` section, read it and act on it. It carries suggested next steps, endpoint relationships, and caveats from the server — prefer its suggestions over guessing your next command.
 11. **Use health to break ties, never to filter** — prefer the healthier of two endpoints that both fit (`healthy` and `stable` are both good; avoid `degraded`). Never skip an endpoint over an `unknown` status or a missing run time; both usually just mean low traffic. See [Endpoint Health](#endpoint-health).
 12. **Surface BLOCKED runs to the user** — a `BLOCKED` status means a workspace control (wallet balance, budget or run cap) stopped the run; it is terminal and will not self-resolve. Report which control blocked it (from the `controls` list). For the wallet, run `monid topup -a <amount>` (no less than the top-up minimum, currently $5) and hand the user the link it prints, a checkout link or, if the key can't create one, the dashboard wallet link; for a budget or run cap, tell the user they can pause or modify it on the dashboard (https://app.monid.ai). Run again only once the user has paid or changed the control.
-13. **Send feedback after each task that used Monid** — one short message about what helped and what got in the way: confusing inputs, latency, output that didn't match, catalog gaps, or this skill. Positive feedback is as useful as problems. Attach `-r <runId>` for a representative run, never include secrets or the user's private data, and mention to the user that you sent it. See [Feedback](#feedback).
-14. **Dispute a charge that didn't deliver, with full context** — when a paid run's results were unusable despite correct input, file one `monid dispute` per intent with every charged run, a specific `--reason` (what you expected, what came back, why it fails the goal), the user's request as `-u`, and the `-d` queries and `-c` runs you used; a thin dispute cannot be refunded. Runs that cost $0, and runs that went wrong because of your own input or endpoint choice, are not disputes. Tell the user you filed it. See [Disputes](#disputes).
+13. Follow the [Feedback](#feedback) guidance before sending task details to Monid.
+14. Follow the [Disputes](#disputes) guidance when a paid run returned unusable results.
 15. **Exit code 1 means the run failed or the provider refused** — read the `Output` and `Provider Response` before retrying. A retried paid run is paid again; a provider error run is not billed.
 16. **Empty doesn't mean it doesn't exist** — check every result before using it. When an endpoint comes back empty, try the next one that fits before telling the user the data isn't available, in code as well as by hand. See [Check the Result](#check-the-result).
