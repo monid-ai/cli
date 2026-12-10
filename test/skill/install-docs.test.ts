@@ -2,7 +2,10 @@ import { describe, it, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Install help lives in the setup skill served at https://monid.ai/SKILL.md;
+// the skill bundled with the CLI points to it.
 const skill = readFileSync(join(import.meta.dir, '../../skills/monid/SKILL.md'), 'utf-8');
+const bundled = readFileSync(join(import.meta.dir, '../../skill-src/monid/SKILL.md'), 'utf-8');
 
 function section(heading: string): string {
   const start = skill.indexOf(`### ${heading}`);
@@ -21,10 +24,16 @@ describe('skill install docs', () => {
   });
 
   it('links the npm install step to the non-npm path', () => {
-    const setup = skill.slice(skill.indexOf('## Setup'), skill.indexOf('### Authentication'));
-    expect(setup).toContain('npm install -g @monid-ai/cli@latest');
-    expect(setup).toContain('Installing without npm');
-    expect(skill).toContain('](#installing-without-npm)');
+    const start = skill.indexOf('## Set up with the CLI');
+    expect(start).toBeGreaterThan(-1);
+    const setup = skill.slice(start, skill.indexOf('## Set up with MCP'));
+    expect(setup).toContain('npm install -g @monid-ai/cli@latest   # no npm? see "Installing without npm" below');
+  });
+
+  it('the bundled skill points to the setup skill for these cases', () => {
+    const setup = bundled.slice(bundled.indexOf('## Setup'), bundled.indexOf('### Authentication'));
+    expect(setup).toContain('No npm, or `monid` is "not found" after installing?');
+    expect(setup).toContain('https://monid.ai/SKILL.md');
   });
 
   it('explains a monid command that is not found after install', () => {
