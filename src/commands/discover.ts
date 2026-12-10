@@ -1,8 +1,10 @@
 import { Command } from '@cliffy/command';
+import chalk from 'chalk';
 import { MonidAPI } from '../api/client.js';
 import { ConfigManager } from '../config/manager.js';
 import { handleError, MonidError } from '../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
+import { fetchZeroBalanceNote } from '../utils/balance-hint.js';
 import { formatDiscoverResults } from '../output/format.js';
 import { startSpinner, succeedSpinner, stopSpinner } from '../output/spinner.js';
 
@@ -53,13 +55,18 @@ export const discoverCommand = new Command()
         excludeTags: cleanTags(excludeTags),
       });
       const updateInfo = await config.getUpdateInfo();
+      const balanceNote = await fetchZeroBalanceNote(api);
 
       if (json) {
-        const output = updateInfo ? applyUpdateNote(data, updateInfo) : data;
+        const withBalance: unknown = balanceNote
+          ? { ...data, notes: [...(data.notes ?? []), balanceNote] }
+          : data;
+        const output = updateInfo ? applyUpdateNote(withBalance, updateInfo) : withBalance;
         console.log(JSON.stringify(output, null, 2));
       } else {
         succeedSpinner(`Found ${data.count} result(s)`);
         formatDiscoverResults(data);
+        if (balanceNote) console.log(chalk.yellow(`\n  ${balanceNote}\n`));
         if (updateInfo) printUpdateNotice(updateInfo);
       }
     } catch (err) {

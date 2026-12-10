@@ -332,6 +332,8 @@ export interface DiscoverResponse {
   results: DiscoverResult[];
   query: string;
   count: number;
+  /** Notes for the caller, e.g. an empty-wallet reminder added by the CLI. */
+  notes?: string[];
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
