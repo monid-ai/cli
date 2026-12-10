@@ -3,7 +3,7 @@ import { MonidAPI } from '../../api/client.js';
 import { ConfigManager } from '../../config/manager.js';
 import { handleError, MonidError } from '../../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../../utils/update-check.js';
-import { formatRunDetail, writeRunOutput, writeRunOutputJson, pendingRunEnvelope, printPendingRun } from '../../output/format.js';
+import { formatRunDetail, writeRunOutput, writeRunOutputJson, saveRun, pendingRunEnvelope, printPendingRun } from '../../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -21,10 +21,14 @@ export const runsGetCommand = new Command()
   .arguments('[runId:string]')
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
-  .option('-o, --output <output:string>', 'Write output to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file.')
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
-  .action(async ({ runId: runIdOption, wait, json, output }, runIdArg) => {
+  .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
     let runId: string | undefined;
+    // Set once --save holds the run: a later failure (in human mode, -o's
+    // own write throws) must not replace it with the error.
+    let savedRun = false;
     try {
       const id = resolveRunId(runIdArg, runIdOption);
       runId = id;
@@ -74,8 +78,11 @@ export const runsGetCommand = new Command()
       const updateInfo = await config.getUpdateInfo();
 
       if (waitedSec !== undefined) {
+        // --save records the run as the API last sent it, still running.
+        const doc = save ? saveRun(result, save, json) : result;
+        savedRun = true;
         if (json) {
-          const pending = pendingRunEnvelope(result, waitedSec, output);
+          const pending = pendingRunEnvelope(doc, waitedSec, output);
           const out = updateInfo ? applyUpdateNote(pending, updateInfo) : pending;
           console.log(JSON.stringify(out, null, 2));
         } else {
@@ -87,7 +94,8 @@ export const runsGetCommand = new Command()
       }
 
       if (json) {
-        const saved = output ? await writeRunOutputJson(result, output) : result;
+        const doc = save ? saveRun(result, save, true) : result;
+        const saved = output ? await writeRunOutputJson(doc, output) : doc;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -107,12 +115,15 @@ export const runsGetCommand = new Command()
         formatRunDetail(result);
       }
 
-      // Write output to file if requested (JSON mode wrote it above)
+      // Write the --save and -o files if requested (JSON mode wrote them above)
+      if (save && !json) saveRun(result, save);
+      savedRun = true;
       if (output && !json) await writeRunOutput(result, output);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
     } catch (err) {
       stopSpinner();
-      handleError(err, json);
+      // A --wait timeout never reaches here: it is reported above as pending.
+      handleError(err, json, savedRun ? undefined : save);
     }
   });
