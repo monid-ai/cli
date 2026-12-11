@@ -31,7 +31,7 @@ export const runCommand = new Command()
   .option('--query <query:string>', 'Query parameters JSON string.')
   .option('--path <path:string>', 'Path parameters JSON string.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
-  .option('-o, --output <file:string>', 'Write the result body to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.')
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {

@@ -2,7 +2,15 @@ import { describe, it, expect, afterAll, afterEach } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { writeRunOutput, writeRunOutputJson, findOverflowLink, resolveOutputSource } from '../../src/output/format.js';
+import {
+  writeRunOutput,
+  writeRunOutputJson,
+  findOverflowLink,
+  findOutputFiles,
+  outputFilePath,
+  resolveOutputSource,
+  MAX_OUTPUT_FILE_BYTES,
+} from '../../src/output/format.js';
 import type { RunDetailResponse } from '../../src/api/types.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'monid-run-output-'));
@@ -120,10 +128,11 @@ describe('writeRunOutput downloads an overflowed body', () => {
     }
   });
 
-  it('never fetches file results, look-alikes or expired entries', async () => {
+  it('never fetches look-alikes, provider-hosted URLs or expired entries', async () => {
     stubFetch(() => new Response(body));
     const outputs = [
-      { size: '1024x640', image: { ...envelope, content_type: 'image/png' } },
+      { id: 'cgt', content: { video_url: 'https://cdn/out.mp4' } },
+      { size: '1024x640', image: { ...envelope, content_type: 'image/png', download_link: 'https://evil.example/f' } },
       { data: { download_link: 'https://x.example/f' } },
       { data: { expired: true, file_expired_at: envelope.file_expires_at, message: 'm' } },
     ];
@@ -157,6 +166,91 @@ describe('writeRunOutput downloads an overflowed body', () => {
     expect('outputError' in saved && saved.outputError.message).toContain('network down');
     expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual({ data: envelope });
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe('files in the output', () => {
+  const realFetch = globalThis.fetch;
+  const origLog = console.log;
+  let calls: string[] = [];
+  let lines: string[] = [];
+  const audio = { ...envelope, download_link: 'https://sfs.monid.ai/audio?e=1', content_type: 'audio/mpeg' };
+  const image = { ...envelope, download_link: 'https://sfs.monid.ai/image?e=1', content_type: 'image/png' };
+
+  function stubFetch(respond: (url: string) => Response): void {
+    calls = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return respond(String(input));
+    }) as typeof fetch;
+  }
+  function captureLog(): void {
+    lines = [];
+    console.log = (...a: unknown[]) => void lines.push(a.join(' '));
+  }
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    console.log = origLog;
+    process.exitCode = 0;
+  });
+
+  it('finds envelopes next to other fields, but not the overflow body', () => {
+    expect(findOutputFiles({ text: 'hi', audio, image }).map((f) => [f.key, f.contentType])).toEqual([
+      ['audio', 'audio/mpeg'],
+      ['image', 'image/png'],
+    ]);
+    // A lone envelope is the whole body: -o downloads it into the file itself.
+    expect(findOutputFiles({ data: envelope })).toEqual([]);
+    expect(findOutputFiles({ audio })).toEqual([]);
+    expect(findOutputFiles({ items: [1] })).toEqual([]);
+  });
+
+  it('names a file after -o, the field and its type', () => {
+    expect(outputFilePath(join('d', 'out.json'), 'audio', 'audio/mpeg')).toBe(join('d', 'out.audio.mp3'));
+    expect(outputFilePath('out', 'document', 'text/markdown; charset=utf-8')).toBe('out.document.md');
+    expect(outputFilePath('out.json', '../x', 'application/x-unknown')).toBe('out.___x.bin');
+  });
+
+  it('saves each file next to the body, which stays exactly as sent (human mode)', async () => {
+    stubFetch((url) => new Response(url.includes('audio') ? 'MP3' : 'PNG'));
+    captureLog();
+    const path = join(dir, 'speech.json');
+    const output = { duration: 3, audio, image };
+    await writeRunOutput(makeRun({ output }), path);
+    expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual(output);
+    expect(readFileSync(join(dir, 'speech.audio.mp3'), 'utf-8')).toBe('MP3');
+    expect(readFileSync(join(dir, 'speech.image.png'), 'utf-8')).toBe('PNG');
+    expect(tempFilesOf(join(dir, 'speech.audio.mp3'))).toEqual([]);
+    expect(lines.join('\n')).toContain(`Saved audio to ${join(dir, 'speech.audio.mp3')}`);
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it('names the saved files in --json', async () => {
+    stubFetch(() => new Response('MP3'));
+    const path = join(dir, 'speech-json.json');
+    const saved = await writeRunOutputJson(makeRun({ output: { duration: 3, audio } }), path);
+    expect(saved).toMatchObject({ outputFile: path, outputFiles: { audio: join(dir, 'speech-json.audio.mp3') } });
+    expect('output' in saved).toBe(false);
+  });
+
+  it('skips a file over the size cap without failing, keeping its link', async () => {
+    stubFetch(() => new Response('x', { headers: { 'content-length': String(MAX_OUTPUT_FILE_BYTES + 1) } }));
+    captureLog();
+    const path = join(dir, 'huge.json');
+    await writeRunOutput(makeRun({ output: { duration: 3, audio } }), path);
+    expect(existsSync(join(dir, 'huge.audio.mp3'))).toBe(false);
+    expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual({ duration: 3, audio });
+    expect(lines.join('\n')).toContain("Didn't save audio (100 MB, over the 100 MB limit)");
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it('reports a failed file download in --json without failing the command', async () => {
+    stubFetch(() => new Response('gone', { status: 404 }));
+    const path = join(dir, 'gone.json');
+    const saved = await writeRunOutputJson(makeRun({ output: { duration: 3, audio } }), path);
+    expect(saved).toMatchObject({ outputFile: path, outputFilesSkipped: { audio: 'HTTP 404' } });
+    expect('outputFiles' in saved).toBe(false);
+    expect(process.exitCode ?? 0).toBe(0);
   });
 });
 
