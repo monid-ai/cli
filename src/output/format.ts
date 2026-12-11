@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { Readable } from 'node:stream';
+import { basename, extname, join, dirname, resolve } from 'node:path';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import chalk from 'chalk';
@@ -476,13 +477,171 @@ export function findOverflowLink(output: Record<string, unknown> | undefined): s
   if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined;
   const values = Object.values(output);
   if (values.length !== 1) return undefined;
-  const value = values[0];
+  return fileEnvelope(values[0])?.link;
+}
+
+/**
+ * A value that is exactly the API's file envelope on our file store
+ * (`{ download_link, content_type, link_expires_at, file_expires_at? }`,
+ * monid-services `zArtifactOutputLive`), else undefined. The expired form
+ * (`{ expired: true, … }`) has no link and is not one.
+ */
+function fileEnvelope(value: unknown): { link: string; contentType: string } | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const env = value as Record<string, unknown>;
   if (!Object.keys(env).every((k) => OVERFLOW_KEYS.includes(k))) return undefined;
   if (typeof env.content_type !== 'string' || !isDate(env.link_expires_at)) return undefined;
   if (env.file_expires_at !== undefined && !isDate(env.file_expires_at)) return undefined;
-  return typeof env.download_link === 'string' && isSfsLink(env.download_link) ? env.download_link : undefined;
+  if (typeof env.download_link !== 'string' || !isSfsLink(env.download_link)) return undefined;
+  return { link: env.download_link, contentType: env.content_type };
+}
+
+/**
+ * The files a run produced (speech, an image, a parsed page): output fields
+ * holding a file envelope, next to other fields. Not the overflow case, where
+ * the envelope IS the whole body and `-o` downloads it into the file itself.
+ *
+ * Exported for tests.
+ */
+export function findOutputFiles(output: Record<string, unknown>): { key: string; link: string; contentType: string }[] {
+  if (findOverflowLink(output)) return [];
+  return Object.entries(output).flatMap(([key, value]) => {
+    const env = fileEnvelope(value);
+    return env ? [{ key, ...env }] : [];
+  });
+}
+
+/** Common types the API's files use; anything else is saved as `.bin`. */
+const EXTENSIONS: Record<string, string> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'opus',
+  'audio/flac': 'flac',
+  'audio/aac': 'aac',
+  'audio/mp4': 'm4a',
+  'audio/webm': 'webm',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'model/gltf-binary': 'glb',
+  'model/gltf+json': 'gltf',
+  'text/markdown': 'md',
+  'text/plain': 'txt',
+  'text/html': 'html',
+  'text/csv': 'csv',
+  'application/json': 'json',
+  'application/pdf': 'pdf',
+  'application/zip': 'zip',
+};
+
+/**
+ * Where `-o out.json` saves the output field `audio` of type `audio/mpeg`:
+ * `out.audio.mp3`, next to the body. Only letters, digits, `_` and `-` of
+ * the field name are kept, so a name can't climb out of the directory.
+ *
+ * Exported for tests.
+ */
+export function outputFilePath(path: string, key: string, contentType: string): string {
+  const base = basename(path, extname(path)) || 'output';
+  const name = key.replace(/[^A-Za-z0-9_-]/g, '_') || 'file';
+  const mime = contentType.split(';')[0]!.trim().toLowerCase();
+  // Own keys only: `constructor` or `__proto__` must not resolve to Object's members.
+  const ext = Object.hasOwn(EXTENSIONS, mime) ? EXTENSIONS[mime]! : 'bin';
+  return join(dirname(path), `${base}.${name}.${ext}`);
+}
+
+/** Files above this are not downloaded: the link stays in the body. */
+export const MAX_OUTPUT_FILE_BYTES = 100 * 1024 * 1024;
+
+/** A download stopped at the size cap. */
+class TooLargeError extends Error {}
+
+function formatSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : `${Math.ceil(bytes / 1024)} KB`;
+}
+
+/**
+ * Download `link` to `dest` via a unique temp file and a rename, so a reader
+ * never sees half a file. With `maxBytes`, refuses a larger file (by
+ * `Content-Length`, or by counting when the server sends none).
+ */
+async function downloadTo(link: string, dest: string, maxBytes?: number): Promise<void> {
+  // Plain fetch, not the API client: the link is its own credential and
+  // the API key must not leave the API host.
+  const res = await fetch(link, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  const declared = Number(res.headers.get('content-length'));
+  if (maxBytes !== undefined && Number.isFinite(declared) && declared > maxBytes) {
+    await res.body.cancel().catch(() => {});
+    throw new TooLargeError(`${formatSize(declared)}, over the ${formatSize(maxBytes)} limit`);
+  }
+  let seen = 0;
+  const cap = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      seen += chunk.length;
+      if (maxBytes !== undefined && seen > maxBytes) {
+        done(new TooLargeError(`over the ${formatSize(maxBytes)} limit`));
+      } else done(null, chunk);
+    },
+  });
+  const part = uniquePartPath(dest);
+  try {
+    await pipeline(Readable.fromWeb(res.body as NodeReadableStream), cap, createWriteStream(part));
+    renameSync(part, dest);
+  } catch (err) {
+    rmSync(part, { force: true });
+    throw err;
+  }
+}
+
+/** What `-o` did with each file in the output, by output field. */
+export interface OutputFilesResult {
+  /** Field → the local file it was saved to. */
+  saved: Record<string, string>;
+  /** Field → why it was not saved; its link stays in the body. */
+  skipped: Record<string, string>;
+}
+
+/**
+ * Save each file in the output next to `path` (see `findOutputFiles`), so
+ * an agent has it before its link expires. Best effort: a file that is too
+ * large or fails to download is reported in `skipped` and keeps its link in
+ * the body; it never fails the command. Never writes over `path` or any of
+ * `keep` (the `--save` file).
+ */
+async function saveOutputFiles(
+  output: Record<string, unknown>,
+  path: string,
+  keep: string[],
+): Promise<OutputFilesResult | undefined> {
+  const files = findOutputFiles(output);
+  if (files.length === 0) return undefined;
+  // Null prototype: an output field named `__proto__` must still be recorded.
+  const result: OutputFilesResult = { saved: Object.create(null), skipped: Object.create(null) };
+  // Compared without case: on macOS and Windows `Image.png` and `image.png`
+  // are one file. Two field names can also clean to one (`a.b`, `a_b`).
+  const id = (p: string) => resolve(p).toLowerCase();
+  const used = new Set([path, ...keep].map(id));
+  for (const { key, link, contentType } of files) {
+    const first = outputFilePath(path, key, contentType);
+    let dest = first;
+    for (let i = 2; used.has(id(dest)); i++) dest = first.replace(/(\.[^.]+)$/, `-${i}$1`);
+    used.add(id(dest));
+    try {
+      await downloadTo(link, dest, MAX_OUTPUT_FILE_BYTES);
+      result.saved[key] = dest;
+    } catch (err) {
+      result.skipped[key] = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return result;
 }
 
 /** The body could not be downloaded; the file holds its download link instead. */
@@ -500,23 +659,24 @@ function uniquePartPath(path: string): string {
   return `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
 }
 
-/** Write the output to `path`: the body itself, downloaded when it overflowed. */
-async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<void> {
+/**
+ * Write the output to `path`: the body itself, downloaded when it overflowed.
+ * Files inside the body are saved next to it (`saveOutputFiles`).
+ */
+async function saveRunOutput(
+  output: Record<string, unknown>,
+  path: string,
+  keep: string[],
+): Promise<OutputFilesResult | undefined> {
   const link = findOverflowLink(output);
   if (!link) {
     writeFileSync(path, JSON.stringify(output, null, 2));
-    return;
+    return saveOutputFiles(output, path, keep);
   }
-  const part = uniquePartPath(path);
   try {
-    // Plain fetch, not the API client: the link is its own credential and
-    // the API key must not leave the API host.
-    const res = await fetch(link, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    await pipeline(Readable.fromWeb(res.body as NodeReadableStream), createWriteStream(part));
-    renameSync(part, path);
+    await downloadTo(link, path);
+    return undefined;
   } catch (err) {
-    rmSync(part, { force: true });
     // Keep the link so nothing is lost; `monid runs get` mints a fresh one.
     writeFileSync(path, JSON.stringify(output, null, 2));
     const reason = err instanceof Error ? err.message : String(err);
@@ -535,23 +695,33 @@ export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
   json?: boolean,
-): Promise<void> {
+  /** Files the run's files must not be saved over (the `--save` file). */
+  keep: string[] = [],
+): Promise<OutputFilesResult | undefined> {
   const output = resolveOutput(data);
   if (!output) {
     if (!json) {
       console.log(chalk.dim(`No output to write to ${path} (status: ${data.status}).`));
     }
-    return;
+    return undefined;
   }
+  let files: OutputFilesResult | undefined;
   try {
-    await saveRunOutput(output, path);
+    files = await saveRunOutput(output, path, keep);
   } catch (err) {
     if (json || !(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
-    return;
+    return undefined;
   }
-  if (!json) console.log(`Output written to ${path}`);
+  if (!json) {
+    console.log(`Output written to ${path}`);
+    for (const [key, file] of Object.entries(files?.saved ?? {})) console.log(`Saved ${key} to ${file}`);
+    for (const [key, reason] of Object.entries(files?.skipped ?? {})) {
+      console.log(chalk.yellow(`Didn't save ${key} (${reason}); ${path} keeps its download link.`));
+    }
+  }
+  return files;
 }
 
 /**
@@ -568,9 +738,11 @@ export async function writeRunOutput(
 export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>>(
   data: T,
   path: string,
+  keep: string[] = [],
 ): Promise<T | SavedRunJson<T> | (T & { outputError: { path: string; message: string } })> {
+  let files: OutputFilesResult | undefined;
   try {
-    await writeRunOutput(data, path, true);
+    files = await writeRunOutput(data, path, true, keep);
   } catch (err) {
     process.exitCode = 1;
     const message = err instanceof Error ? err.message : String(err);
@@ -579,15 +751,20 @@ export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'prov
   const source = resolveOutputSource(data);
   if (!source) return data;
 
+  const extra = {
+    outputFile: path,
+    ...(files && Object.keys(files.saved).length > 0 ? { outputFiles: files.saved } : {}),
+    ...(files && Object.keys(files.skipped).length > 0 ? { outputFilesSkipped: files.skipped } : {}),
+  };
   const { output, providerResponse, ...rest } = data;
   switch (source.field) {
     case 'output':
-      return { ...rest, providerResponse, outputFile: path };
+      return { ...rest, providerResponse, ...extra };
     case 'error':
-      return { ...rest, output, providerResponse, outputFile: path };
+      return { ...rest, output, providerResponse, ...extra };
     case 'data': {
       const { data: _saved, ...pr } = providerResponse as ProviderResponse;
-      return { ...rest, output, providerResponse: pr, outputFile: path };
+      return { ...rest, output, providerResponse: pr, ...extra };
     }
   }
 }
@@ -602,6 +779,10 @@ export type SavedRunJson<T extends Pick<RunDetailResponse, 'providerResponse' | 
     output?: T['output'];
     providerResponse?: Omit<ProviderResponse, 'data'>;
     outputFile: string;
+    /** Output field → local file, for each file in the body `-o` saved. */
+    outputFiles?: Record<string, string>;
+    /** Output field → why its file was not saved (its link stays in the body). */
+    outputFilesSkipped?: Record<string, string>;
   };
 
 /**

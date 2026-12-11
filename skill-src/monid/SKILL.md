@@ -504,6 +504,8 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
 **Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
+**Files in the result.** Endpoints that produce a file (speech, music, an image, a parsed document) return it as an object with a `download_link`, `content_type` and `link_expires_at` (about an hour) next to the other fields. With `-o out.json`, the CLI saves each such file next to the body as `out.<field>.<ext>` (e.g. `out.audio.mp3`, `out.document.md`) and prints `Saved <field> to <file>`; with `--json`, `outputFiles` maps each field to its file. `out.json` itself stays exactly as the API sent it. A file over 100 MB, or one whose download fails, is not saved: the command still succeeds, says so (`outputFilesSkipped` with `--json`), and the link stays in `out.json`. When the result is only the file (one field holding that object), `-o` writes the file itself, so `-o speech.mp3` works. An expired link is not a dead end: `monid runs get -r <runId> -o out.json` fetches a fresh one until the file's own retention (`file_expires_at`) ends.
+
 ---
 
 ## Feedback
