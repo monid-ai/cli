@@ -37,6 +37,8 @@ import type {
   WhoamiResponse,
   PromoCodesListResponse,
   RedeemPromoCodeResponse,
+  UsageProvider,
+  UsageResponse,
 } from '../api/types.js';
 import { resourceStateBadge } from './colors.js';
 import type { CredentialKey } from '../config/types.js';
@@ -957,6 +959,62 @@ export function formatBalance(data: BalanceResponse): void {
     );
   }
   formatHints(data.hints ?? data.usage);
+  console.log();
+}
+
+// --- Spend ---
+
+function spendRow(name: string, item: UsageProvider, total: number): string[] {
+  const cost = Math.max(0, item.cost);
+  const share = total > 0 ? (cost / total) * 100 : 0;
+  return [
+    name,
+    item.runs.toLocaleString('en-US'),
+    formatUsd(cost),
+    total <= 0 ? '-' : cost > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`,
+  ];
+}
+
+function moreTopHint(shown: number, total: number, top?: string): string {
+  const remaining = total - shown;
+  if (top === 'all') return `  ${remaining} more`;
+  const next = top === '50' ? '--top all' : '--top 50 or --top all';
+  return `  ${remaining} more; use ${next}`;
+}
+
+export function formatSpend(data: UsageResponse): void {
+  const { runs, cost } = data.totals;
+  console.log();
+  console.log(
+    `  ${chalk.bold(formatUsd(cost))} ${data.currency} across ${runs.toLocaleString('en-US')} run(s), ${data.from.slice(0, 10)} to ${data.to.slice(0, 10)} (${data.range})`,
+  );
+  if (runs === 0) {
+    console.log(chalk.gray('  No runs in this range.'));
+    console.log();
+    return;
+  }
+
+  if (data.providers.length > 0) {
+    console.log();
+    renderTable(
+      ['Provider', 'Runs', 'Cost', 'Share'],
+      data.providers.map((p) => spendRow(p.providerName || p.provider, p, cost)),
+    );
+    if (data.providerCount > data.providers.length) {
+      console.log(chalk.gray(moreTopHint(data.providers.length, data.providerCount, data.top)));
+    }
+  }
+
+  if (data.endpoints.length > 0) {
+    console.log();
+    renderTable(
+      ['Endpoint', 'Runs', 'Cost', 'Share'],
+      data.endpoints.map((e) => spendRow(`${e.provider} ${e.endpoint}`, e, cost)),
+    );
+    if (data.endpointCount > data.endpoints.length) {
+      console.log(chalk.gray(moreTopHint(data.endpoints.length, data.endpointCount, data.top)));
+    }
+  }
   console.log();
 }
 
