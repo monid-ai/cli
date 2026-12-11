@@ -3,6 +3,7 @@ import { applyNoColor } from './output/no-color.js';
 import { configureNetwork } from './utils/network.js';
 import { VERSION } from './config/constants.js';
 import { balanceCommand } from './commands/balance.js';
+import { spendCommand } from './commands/spend.js';
 import { topupCommand } from './commands/topup.js';
 import { keysCommand } from './commands/keys/index.js';
 import { discoverCommand } from './commands/discover.js';
@@ -43,6 +44,7 @@ const cli = new Command()
   .command('setup', setupCommand)
   .command('skill', skillCommand)
   .command('balance', balanceCommand)
+  .command('spend', spendCommand)
   .command('topup', topupCommand)
   .command('wallet', walletCommand)
   .command('keys', keysCommand)

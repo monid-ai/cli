@@ -3,6 +3,7 @@ import { MonidError, type RateLimitDetails } from '../utils/error.js';
 import { canApplyProxyInProcess, hasProxyEnv } from '../utils/network.js';
 import type {
   BalanceResponse,
+  UsageResponse,
   DiscoverResponse,
   TagsResponse,
   DisputeRequest,
@@ -256,6 +257,15 @@ export class MonidAPI {
   /** `GET /public/v1/tags`: the public endpoint tags and what they mean. */
   async tags(): Promise<TagsResponse> {
     return this.request('GET', '/public/v1/tags', undefined, { label: 'tags' });
+  }
+
+  /** `GET /v1/usage`: workspace spend summary for a range. */
+  async getUsage(opts?: { range?: string; top?: string }): Promise<UsageResponse> {
+    const params = new URLSearchParams();
+    if (opts?.range !== undefined) params.set('range', opts.range);
+    if (opts?.top !== undefined) params.set('top', opts.top);
+    const qs = params.toString();
+    return this.request('GET', `/v1/usage${qs ? `?${qs}` : ''}`);
   }
 
   async getBalance(): Promise<BalanceResponse> {

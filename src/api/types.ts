@@ -747,3 +747,33 @@ export interface TopupSessionResponse {
   /** Hosted checkout page — open it to pay. */
   url: string;
 }
+
+// --- Usage (GET /v1/usage) ---
+
+export interface UsageProvider {
+  provider: string;
+  providerName?: string;
+  runs: number;
+  cost: number;
+}
+
+export interface UsageEndpoint extends UsageProvider {
+  endpoint: string;
+}
+
+/**
+ * `GET /v1/usage`: amounts in dollars. Only the fields the CLI renders;
+ * the response also carries `grain`, `buckets` and `series` (which `-j` prints as sent).
+ */
+export interface UsageResponse {
+  range: string;
+  from: string;
+  to: string;
+  currency: string;
+  top?: string;
+  totals: { runs: number; cost: number };
+  providerCount: number;
+  endpointCount: number;
+  providers: UsageProvider[];
+  endpoints: UsageEndpoint[];
+}
