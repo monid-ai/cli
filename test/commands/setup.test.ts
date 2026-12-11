@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { ADD_KEY, NEXT_STEP, runSetup } from '../../src/commands/setup.js';
 import type { SetupTelemetryRequest } from '../../src/api/types.js';
 
@@ -49,5 +50,17 @@ describe('runSetup', () => {
     expect(h.out).toEqual([]);
     expect(h.err).toHaveLength(1);
     expect(h.err[0]).toContain('could not be sent');
+  });
+});
+
+describe('setup docs', () => {
+  // skills/monid/SKILL.md is served live on monid.ai as soon as it merges,
+  // to agents installing the current npm release; the confirmation line only
+  // ships with the next release, so it is described in skill-src only.
+  it('promises the confirmation in the shipped skill, not the live stub', () => {
+    const root = `${import.meta.dir}/../..`;
+    const promise = 'prints a one-line confirmation';
+    expect(readFileSync(`${root}/skill-src/monid/SKILL.md`, 'utf-8')).toContain(promise);
+    expect(readFileSync(`${root}/skills/monid/SKILL.md`, 'utf-8')).not.toContain(promise);
   });
 });
