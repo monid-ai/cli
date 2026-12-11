@@ -1,5 +1,5 @@
 import { API_BASE_URL, VERSION } from '../config/constants.js';
-import { MonidError } from '../utils/error.js';
+import { MonidError, type RateLimitDetails } from '../utils/error.js';
 import { canApplyProxyInProcess, hasProxyEnv } from '../utils/network.js';
 import type {
   BalanceResponse,
@@ -181,6 +181,7 @@ export class MonidAPI {
       throw new MonidError(code, message, res.status, {
         retryAfterSec: retryAfterSeconds(res.headers.get('retry-after')),
         limitedOn: opts?.label ?? defaultLabel(method, path),
+        rateLimit: rateLimitDetails(res.status, res.headers),
         hints: isHintMap(data?.hints) ? data.hints : undefined,
       });
     }
@@ -491,6 +492,24 @@ export function retryAfterSeconds(v: string | null, now: number = Date.now()): n
   const at = Date.parse(v);
   if (Number.isNaN(at)) return undefined;
   return Math.max(0, Math.ceil((at - now) / 1000));
+}
+
+/**
+ * A 429's `RateLimit-Limit`, `-Remaining` and `-Reset` headers as numbers
+ * (the `X-RateLimit-` spelling when the standard one is absent). Values that
+ * are missing or not a non-negative number are left out; undefined for any
+ * other status, or when none is usable. `Retry-After` is handled by
+ * `retryAfterSeconds`.
+ */
+export function rateLimitDetails(status: number, headers: Headers): RateLimitDetails | undefined {
+  if (status !== 429) return undefined;
+  const out: RateLimitDetails = {};
+  for (const key of ['limit', 'remaining', 'reset'] as const) {
+    const raw = headers.get(`ratelimit-${key}`) ?? headers.get(`x-ratelimit-${key}`);
+    const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
+    if (Number.isFinite(n) && n >= 0) out[key] = n;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** `GET /v1/runs/abc?x=1` → `GET /v1/runs/abc` */
