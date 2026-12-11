@@ -4,6 +4,13 @@ import { PollTimeoutError } from './poll.js';
 import { formatHints, saveRun } from '../output/format.js';
 import { isTerminalRunStatus, type RunStatus } from '../api/types.js';
 
+/** A 429's rate-limit headers, as numbers (`RateLimit-Limit` → `limit`, ...). */
+export interface RateLimitDetails {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+}
+
 /** What a failed call knows beyond its HTTP status. */
 export interface RunErrorContext {
   /** The server-side run the failure belongs to, when one exists. */
@@ -17,6 +24,11 @@ export interface RunErrorContext {
    * API's 429 never names the rule that fired; the CLI knows the call.
    */
   limitedOn?: string;
+  /**
+   * A 429's `RateLimit-Limit` / `-Remaining` / `-Reset` headers, as numbers.
+   * Only the values the server sent as numbers are present.
+   */
+  rateLimit?: RateLimitDetails;
   /** The error body's `hints`: what to do next, rendered for the CLI. */
   hints?: Record<string, unknown>;
 }
@@ -28,6 +40,7 @@ export class MonidError extends Error {
   status?: string;
   retryAfterSec?: number;
   limitedOn?: string;
+  rateLimit?: RateLimitDetails;
   hints?: Record<string, unknown>;
 
   constructor(
@@ -44,6 +57,7 @@ export class MonidError extends Error {
     this.status = context?.status;
     this.retryAfterSec = context?.retryAfterSec;
     this.limitedOn = context?.limitedOn;
+    this.rateLimit = context?.rateLimit;
     this.hints = context?.hints;
   }
 }
@@ -146,6 +160,18 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   const out: Record<string, unknown> = { code, message };
   if (context.runId) out.runId = context.runId;
   if (context.status) out.status = context.status;
+  // Pacing details are for scripts: they must not have to parse the message
+  // to learn how long to wait or which limit fired. `retryAfterSeconds` is
+  // flat because it is the one value a script acts on (a 429, or a 503 while
+  // a workspace is provisioning); the rest of a 429 sits in `rateLimit`.
+  if (context.retryAfterSec !== undefined) out.retryAfterSeconds = context.retryAfterSec;
+  if (code === 'RATE_LIMITED') {
+    const rateLimit = {
+      ...(context.limitedOn ? { on: context.limitedOn } : {}),
+      ...context.rateLimit,
+    };
+    if (Object.keys(rateLimit).length > 0) out.rateLimit = rateLimit;
+  }
   if (context.hints) out.hints = context.hints;
 
   if (json) {

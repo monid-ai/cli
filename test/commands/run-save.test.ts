@@ -350,7 +350,12 @@ describe('a failed call writes its error to --save', () => {
     headers: { 'Retry-After': '37' },
   };
   const rateLimitedDoc = {
-    error: { code: 'RATE_LIMITED', message: 'Rate limited on contactout /v1/email/verify. Retry after 37s.' },
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Rate limited on contactout /v1/email/verify. Retry after 37s.',
+      retryAfterSeconds: 37,
+      rateLimit: { on: 'contactout /v1/email/verify' },
+    },
   };
 
   it('saves the same { error } document --json prints', async () => {

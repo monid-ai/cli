@@ -413,6 +413,30 @@ describe('MonidAPI rate limiting (429)', () => {
     expect(err.statusCode).toBe(429);
     expect(err.retryAfterSec).toBe(37);
     expect(err.limitedOn).toBe('tinyfish /search');
+    expect(err.rateLimit).toEqual({ limit: 60, remaining: 0, reset: 37 });
+  });
+
+  it('has no rateLimit without usable limit headers', async () => {
+    stub429({ 'Retry-After': '5', 'X-RateLimit-Scope': 'workspace' });
+    expect((await caught(api.discover('x')))!.rateLimit).toBeUndefined();
+    stub429({ 'Retry-After': '5' });
+    expect((await caught(api.discover('x')))!.rateLimit).toBeUndefined();
+  });
+
+  it('prefers RateLimit-* over X-RateLimit-* and skips values that are not numbers', async () => {
+    stub429({ 'RateLimit-Limit': '100', 'X-RateLimit-Limit': '10', 'X-RateLimit-Reset': '5', 'RateLimit-Remaining': 'n/a' });
+    expect((await caught(api.discover('x')))!.rateLimit).toEqual({ limit: 100, reset: 5 });
+  });
+
+  it('keeps rate-limit headers off errors that are not a 429', async () => {
+    globalThis.fetch = (async () =>
+      new Response('{"code":404,"message":"Not found","errorCode":"NOT_FOUND"}', {
+        status: 404,
+        headers: { 'RateLimit-Limit': '60', 'RateLimit-Remaining': '59' },
+      })) as typeof fetch;
+    const err = (await caught(api.discover('x')))!;
+    expect(err.statusCode).toBe(404);
+    expect(err.rateLimit).toBeUndefined();
   });
 
   it('labels discover / inspect by command, other calls by route', async () => {
