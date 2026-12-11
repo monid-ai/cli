@@ -29,6 +29,7 @@ import type {
   ResourceWithExternal,
   RunControl,
   RunError,
+  ProviderResponse,
   RunDetailResponse,
   RunsListResponse,
   TagsResponse,
@@ -413,11 +414,29 @@ function trimZero(n: number): string {
 
 // --- Run Detail ---
 
-/** Prefer provider data, then its error body, then stored run output. */
+/** Where a run's body lives on the response. */
+export type OutputField = 'data' | 'error' | 'output';
+
+/**
+ * The run's body and the field it came from: provider data, then its error
+ * body, then stored run output. The ONE place this priority lives; the file
+ * `-o` writes and what `--json` trims from stdout both follow it.
+ */
+export function resolveOutputSource(
+  data: Pick<RunDetailResponse, 'providerResponse' | 'output'>,
+): { field: OutputField; body: Record<string, unknown> } | undefined {
+  const pr = data.providerResponse;
+  if (pr?.data != null) return { field: 'data', body: pr.data };
+  if (pr?.error != null) return { field: 'error', body: pr.error };
+  if (data.output != null) return { field: 'output', body: data.output };
+  return undefined;
+}
+
+/** The run's body (see `resolveOutputSource`), or undefined when there is none. */
 export function resolveOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output'>,
 ): Record<string, unknown> | undefined {
-  return data.providerResponse?.data ?? data.providerResponse?.error ?? data.output;
+  return resolveOutputSource(data)?.body;
 }
 
 /** A value the service would accept as an ISO timestamp. */
@@ -457,11 +476,7 @@ export function findOverflowLink(output: Record<string, unknown> | undefined): s
   if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined;
   const values = Object.values(output);
   if (values.length !== 1) return undefined;
-  return envelopeLink(values[0]);
-}
-
-/** The download link of a value that is exactly the file envelope on our file store, else undefined. */
-function envelopeLink(value: unknown): string | undefined {
+  const value = values[0];
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const env = value as Record<string, unknown>;
   if (!Object.keys(env).every((k) => OVERFLOW_KEYS.includes(k))) return undefined;
@@ -470,44 +485,8 @@ function envelopeLink(value: unknown): string | undefined {
   return typeof env.download_link === 'string' && isSfsLink(env.download_link) ? env.download_link : undefined;
 }
 
-/** Text fields worth saving as the file when an output has several. */
-const RAW_TEXT_KEYS = ['markdown', 'html', 'page', 'text', 'content'];
-
-type RawContent = { link: string } | { text: string };
-
-/**
- * What `-o --raw` saves: the file itself rather than the JSON around it.
- * The output's one file link (an image or audio artifact next to provider
- * fields, or the overflowed body), else its one text field (a page as
- * Markdown or HTML). Throws RawOutputError when it is not one thing.
- *
- * Exported for tests.
- */
-export function findRawContent(output: Record<string, unknown>): RawContent {
-  const links = Object.entries(output).flatMap(([k, v]) => {
-    const link = envelopeLink(v);
-    return link ? [[k, link] as const] : [];
-  });
-  if (links.length === 1) return { link: links[0]![1] };
-  if (links.length > 1) {
-    throw new RawOutputError(
-      `--raw needs one file in the output, found ${links.length} (${links.map(([k]) => k).join(', ')}); drop --raw to save the JSON.`,
-    );
-  }
-  const texts = Object.entries(output).filter((e): e is [string, string] => typeof e[1] === 'string');
-  const named = texts.filter(([k]) => RAW_TEXT_KEYS.includes(k));
-  const pick = texts.length === 1 ? texts : named.length === 1 ? named : undefined;
-  if (pick) return { text: pick[0]![1] };
-  throw new RawOutputError(
-    `--raw needs an output with one file link or one text field; this one has ${Object.keys(output).join(', ') || 'no fields'}. Drop --raw to save the JSON.`,
-  );
-}
-
 /** The body could not be downloaded; the file holds its download link instead. */
 export class OutputDownloadError extends Error {}
-
-/** `--raw` was given but the output is not one file or one text field; nothing was written. */
-export class RawOutputError extends Error {}
 
 /** Generous: a body can be tens of MB. A hung download must not hang the CLI. */
 const DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -521,20 +500,9 @@ function uniquePartPath(path: string): string {
   return `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
 }
 
-/**
- * Write the output to `path`: the body itself, downloaded when it overflowed.
- * With `raw`, the file or text inside the output instead of its JSON.
- */
-async function saveRunOutput(output: Record<string, unknown>, path: string, raw?: boolean): Promise<void> {
-  let link = findOverflowLink(output);
-  if (!link && raw) {
-    const content = findRawContent(output);
-    if ('text' in content) {
-      writeFileSync(path, content.text);
-      return;
-    }
-    link = content.link;
-  }
+/** Write the output to `path`: the body itself, downloaded when it overflowed. */
+async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<void> {
+  const link = findOverflowLink(output);
   if (!link) {
     writeFileSync(path, JSON.stringify(output, null, 2));
     return;
@@ -567,7 +535,6 @@ export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
   json?: boolean,
-  raw?: boolean,
 ): Promise<void> {
   const output = resolveOutput(data);
   if (!output) {
@@ -577,9 +544,9 @@ export async function writeRunOutput(
     return;
   }
   try {
-    await saveRunOutput(output, path, raw);
+    await saveRunOutput(output, path);
   } catch (err) {
-    if (json || !(err instanceof OutputDownloadError || err instanceof RawOutputError)) throw err;
+    if (json || !(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
     return;
@@ -590,21 +557,52 @@ export async function writeRunOutput(
 /**
  * JSON-mode write: on failure, report the error on the response instead of
  * throwing, so stdout stays one JSON document that still carries the run ID.
+ *
+ * On success `outputFile` names where the body was saved, and a successful
+ * body (it can be many megabytes) is left out of the returned document;
+ * everything else on the run (ID, status, cost, HTTP status) stays. A
+ * provider error body is kept: it is small, and it is what an agent reads to
+ * decide what to do next. When there was no output to save, the response is
+ * returned unchanged.
  */
 export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>>(
   data: T,
   path: string,
-  raw?: boolean,
-): Promise<T | (T & { outputError: { path: string; message: string } })> {
+): Promise<T | SavedRunJson<T> | (T & { outputError: { path: string; message: string } })> {
   try {
-    await writeRunOutput(data, path, true, raw);
-    return data;
+    await writeRunOutput(data, path, true);
   } catch (err) {
     process.exitCode = 1;
     const message = err instanceof Error ? err.message : String(err);
     return { ...data, outputError: { path, message } };
   }
+  const source = resolveOutputSource(data);
+  if (!source) return data;
+
+  const { output, providerResponse, ...rest } = data;
+  switch (source.field) {
+    case 'output':
+      return { ...rest, providerResponse, outputFile: path };
+    case 'error':
+      return { ...rest, output, providerResponse, outputFile: path };
+    case 'data': {
+      const { data: _saved, ...pr } = providerResponse as ProviderResponse;
+      return { ...rest, output, providerResponse: pr, outputFile: path };
+    }
+  }
 }
+
+/**
+ * The `--json` document after `-o` saved the body: `outputFile` is set, and
+ * the saved success body (`output`, or the legacy `providerResponse.data`)
+ * may be absent. A provider error body stays.
+ */
+export type SavedRunJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output'>> =
+  Omit<T, 'output' | 'providerResponse'> & {
+    output?: T['output'];
+    providerResponse?: Omit<ProviderResponse, 'data'>;
+    outputFile: string;
+  };
 
 /**
  * `--save`: write `doc` to `path` as given: the run document the API sent,
@@ -757,18 +755,23 @@ export function formatBalance(data: BalanceResponse): void {
   const value = Math.max(0, data.balance.value);
   const color = value > 0 ? chalk.green : chalk.yellow;
   console.log();
-  console.log(`  Balance: ${color(`$${value.toFixed(2)}`)} ${data.balance.currency}`);
+  // Millionths, like the API's wallet hints and Blocking Controls: one
+  // wallet reads the same number everywhere.
+  console.log(`  Balance: ${color(formatUsd(value))} ${data.balance.currency}`);
   if (data.held && data.held.value > 0) {
-    console.log(`  Held:    $${data.held.value.toFixed(2)} ${chalk.gray('(reserved by runs and resources in progress)')}`);
+    console.log(`  Held:    ${formatUsd(data.held.value)} ${chalk.gray('(reserved by runs and resources in progress)')}`);
   }
-  // At $0, say how to fund the wallet. `topup.stripe` is only sent to a key
-  // that may create a checkout session; `dashboard` may be absent, so fall
-  // back to the web app for this environment.
+  // At $0, say how to fund the wallet — ONE action, like the API's top-up
+  // hint: `topup.stripe` is only sent to a key that may create a checkout
+  // session, so it gets the command; any other key gets the dashboard
+  // (`dashboard` may be absent: fall back to the web app for this env).
   if (value <= 0 && (data.topup?.dashboard || data.topup?.stripe)) {
     const dashboard = data.topup.dashboard ?? `${WEB_BASE_URL}/wallet`;
     console.log(
       chalk.gray(
-        `  Top up at ${dashboard}${data.topup.stripe ? ' or run: monid topup -a <AMOUNT>' : ''}`,
+        data.topup.stripe
+          ? '  To top up, run: monid topup -a <AMOUNT>'
+          : `  To top up, go to ${dashboard}`,
       ),
     );
   }
@@ -812,7 +815,7 @@ export function formatRedeemPromoCode(
 ): void {
   console.log();
   console.log(`  Redeemed ${chalk.bold(code)}: ${chalk.green(`+$${data.amount.toFixed(2)}`)} ${data.currency}`);
-  console.log(`  Balance:  ${chalk.green(`$${data.balance.value.toFixed(2)}`)} ${data.balance.currency}`);
+  console.log(`  Balance:  ${chalk.green(formatUsd(data.balance.value))} ${data.balance.currency}`);
   console.log();
 }
 
@@ -1031,19 +1034,24 @@ function formatStructuredInput(input: EndpointInput): void {
  * are rendered as `Label: value`. Absent/empty input renders nothing.
  * `undefined`/`null` values are skipped (never printed). Object/array values
  * are JSON-stringified; everything else is coerced to a string.
+ * `log` picks the stream: stdout for results, `console.error` for an
+ * error's hints.
  */
-export function formatHints(hints: Record<string, unknown> | undefined): void {
+export function formatHints(
+  hints: Record<string, unknown> | undefined,
+  log: (...args: unknown[]) => void = console.log,
+): void {
   if (!hints || typeof hints !== 'object') return;
   const entries = Object.entries(hints).filter(
     ([, value]) => value !== undefined && value !== null,
   );
   if (entries.length === 0) return;
 
-  console.log();
-  console.log(chalk.bold('Hints'));
+  log();
+  log(chalk.bold('Hints'));
   for (const [key, value] of entries) {
     const rendered = typeof value === 'object' ? JSON.stringify(value) : String(value);
-    console.log(`  ${chalk.gray(`${key}:`)} ${rendered}`);
+    log(`  ${chalk.gray(`${key}:`)} ${rendered}`);
   }
 }
 
@@ -1052,13 +1060,14 @@ export function formatHints(hints: Record<string, unknown> | undefined): void {
 /**
  * Format a control amount. The API sends control amounts as plain USD
  * numbers; anything else (missing, or an unexpected shape) renders as '-'
- * rather than crashing the whole run render. Four decimals, like run
- * prices: many runs cost under a cent.
+ * rather than crashing the whole run render. Millionths of a dollar (the
+ * wallet's own precision) with trailing zeros dropped, but always cents:
+ * 0.219685 → $0.219685, 0.5 → $0.50, 0.016 → $0.016.
  */
-function formatUsd(n: unknown): string {
-  return typeof n === 'number' && Number.isFinite(n)
-    ? `$${Math.max(0, n).toFixed(4)}`
-    : '-';
+export function formatUsd(n: unknown): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '-';
+  const [whole, frac = ''] = Math.max(0, n).toFixed(6).split('.');
+  return `$${whole}.${frac.replace(/0+$/, '').padEnd(2, '0')}`;
 }
 
 function formatRunControl(control: RunControl): void {

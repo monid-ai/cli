@@ -22,10 +22,9 @@ export const runsGetCommand = new Command()
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
   .option('-o, --output <file:string>', 'Write the result body to a file.')
-  .option('--raw', 'With -o, write the file itself (the image or audio, or the page text) instead of the JSON around it.', { depends: ['output'] })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
-  .action(async ({ runId: runIdOption, wait, json, output, raw, save }, runIdArg) => {
+  .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
     let runId: string | undefined;
     // Set once --save holds the run: a later failure (in human mode, -o's
     // own write throws) must not replace it with the error.
@@ -72,7 +71,7 @@ export const runsGetCommand = new Command()
 
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
-        const saved = output ? await writeRunOutputJson(doc, output, raw) : doc;
+        const saved = output ? await writeRunOutputJson(doc, output) : doc;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -95,7 +94,7 @@ export const runsGetCommand = new Command()
       // Write the --save and -o files if requested (JSON mode wrote them above)
       if (save && !json) saveRun(result, save);
       savedRun = true;
-      if (output && !json) await writeRunOutput(result, output, false, raw);
+      if (output && !json) await writeRunOutput(result, output);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
     } catch (err) {

@@ -1,5 +1,6 @@
 import { API_BASE_URL, VERSION } from '../config/constants.js';
 import { MonidError } from '../utils/error.js';
+import { canApplyProxyInProcess, hasProxyEnv } from '../utils/network.js';
 import type {
   BalanceResponse,
   DiscoverResponse,
@@ -172,14 +173,15 @@ export class MonidAPI {
       }
       const message =
         data?.error?.message ?? data?.message ?? `HTTP ${res.status}`;
-      // The API's envelope is { code: <http>, message, errorCode? }: the
-      // documented machine code is top-level `errorCode`. Prefer it, then a
-      // nested error.code, then one derived from the HTTP status.
+      // The API's envelope is { code: <http>, message, errorCode, hints? }:
+      // the machine code is top-level `errorCode` (always present on current
+      // APIs). Prefer it, then a nested error.code, then the same code the
+      // API would have sent for that status.
       const code = data?.errorCode ?? data?.error?.code ?? statusToCode(res.status);
       throw new MonidError(code, message, res.status, {
         retryAfterSec: retryAfterSeconds(res.headers.get('retry-after')),
         limitedOn: opts?.label ?? defaultLabel(method, path),
-        topup: data?.topup,
+        hints: isHintMap(data?.hints) ? data.hints : undefined,
       });
     }
 
@@ -402,12 +404,67 @@ function networkError(
       'No response was received, so the request may or may not have been applied. ' +
       'Check its effect before repeating it.';
   }
+  const env = networkEnvHint(cause);
   const err = new MonidError(
     'NETWORK_ERROR',
-    `Network request failed${tried} (${method} ${path}): ${detail}. ${hint}`,
+    `Network request failed${tried} (${method} ${path}): ${detail}. ${hint}${env ? ` ${env}` : ''}`,
   );
   (err as Error & { cause?: unknown }).cause = cause;
   return err;
+}
+
+/**
+ * Node-specific fixes for failures where curl works. Returns '' when the
+ * cause is not one of them.
+ */
+export function networkEnvHint(
+  cause: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+  proxyInProcess: boolean = canApplyProxyInProcess(),
+): string {
+  const codes: string[] = [];
+  const msgs: string[] = [];
+  // Walk `cause` AND an AggregateError's `errors`: Node's happy eyeballs
+  // reports one failure per address, and the first one's code (e.g.
+  // ENETUNREACH on IPv6) can hide a later ETIMEDOUT. Bounded, no cycles.
+  const queue: unknown[] = [cause];
+  const seen = new Set<unknown>();
+  while (queue.length > 0 && seen.size < 16) {
+    const e = queue.shift();
+    if (!(e instanceof Error) || seen.has(e)) continue;
+    seen.add(e);
+    const code = (e as Error & { code?: string }).code;
+    if (code) codes.push(code);
+    msgs.push(e.message);
+    queue.push((e as Error & { cause?: unknown }).cause);
+    if (e instanceof AggregateError) queue.push(...e.errors);
+  }
+  const text = msgs.join(' ');
+  const has = (...c: string[]) => c.some((x) => codes.includes(x));
+
+  if (
+    has('UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT') ||
+    /local issuer certificate/i.test(text)
+  ) {
+    return (
+      "Node does not use the system certificate store: if a proxy or firewall re-signs HTTPS, " +
+      'point NODE_EXTRA_CA_CERTS at its CA bundle (e.g. /etc/ssl/cert.pem) or set NODE_USE_SYSTEM_CA=1.'
+    );
+  }
+  if (has('ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED')) {
+    if (hasProxyEnv(env) && env.NODE_USE_ENV_PROXY !== '1' && !proxyInProcess) {
+      return (
+        'A proxy variable (HTTPS_PROXY/HTTP_PROXY) is set but this Node ignores it for fetch; ' +
+        'upgrade to Node 24.14+ (or 25.4+), which the CLI then configures itself, or start it with NODE_USE_ENV_PROXY=1 (Node 22.21+ or 24.0+).'
+      );
+    }
+    return (
+      'If curl reaches the API from this host, check for a proxy (set HTTPS_PROXY, plus NODE_USE_ENV_PROXY=1 on Node 22.21+/24.0+) ' +
+      'or a broken IPv6 route (try NODE_OPTIONS=--dns-result-order=ipv4first).'
+    );
+  }
+  return '';
 }
 
 /** `fetch failed` hides the real reason in `cause` (e.g. ECONNRESET). */
@@ -461,19 +518,32 @@ function isRunBody(data: unknown): boolean {
   return typeof data === 'object' && data !== null && 'runId' in data && 'status' in data;
 }
 
+/**
+ * The API's status-default `errorCode`s. Used when an error body has none —
+ * an older API, or a non-JSON page from a gateway in front of it — so one
+ * kind of failure reports one code whichever answered.
+ */
+const STATUS_DEFAULT_CODE: Record<number, string> = {
+  400: 'BAD_REQUEST',
+  401: 'UNAUTHENTICATED',
+  402: 'WALLET_NOT_ACTIVE',
+  403: 'FORBIDDEN',
+  404: 'NOT_FOUND',
+  409: 'CONFLICT',
+  410: 'GONE',
+  413: 'PAYLOAD_TOO_LARGE',
+  429: 'RATE_LIMITED',
+  500: 'INTERNAL_ERROR',
+  501: 'NOT_IMPLEMENTED',
+  502: 'BAD_GATEWAY',
+  503: 'SERVICE_UNAVAILABLE',
+};
+
 function statusToCode(status: number): string {
-  switch (status) {
-    case 401:
-      return 'AUTH_FAILED';
-    case 402:
-      return 'INSUFFICIENT_BALANCE';
-    case 403:
-      return 'FORBIDDEN';
-    case 404:
-      return 'NOT_FOUND';
-    case 429:
-      return 'RATE_LIMITED';
-    default:
-      return `HTTP_${status}`;
-  }
+  return STATUS_DEFAULT_CODE[status] ?? `HTTP_${status}`;
+}
+
+/** An error body's `hints`: a map of phrase → rendered next step. */
+function isHintMap(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
