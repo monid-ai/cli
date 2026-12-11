@@ -89,7 +89,7 @@ export function resourceStateBadge(state: ResourceState): string {
  * theoretical: `stable` itself reached the CLI through this path.
  *
  * Color is decoration only — the word carries the meaning, so `NO_COLOR=1`
- * output (which chalk honors) stays fully readable for agents.
+ * output (see `applyNoColor`) stays fully readable for agents.
  */
 export function healthBadge(status: EndpointHealthStatus | undefined): string {
   switch (status) {
