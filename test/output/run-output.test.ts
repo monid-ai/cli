@@ -209,6 +209,8 @@ describe('files in the output', () => {
     expect(outputFilePath(join('d', 'out.json'), 'audio', 'audio/mpeg')).toBe(join('d', 'out.audio.mp3'));
     expect(outputFilePath('out', 'document', 'text/markdown; charset=utf-8')).toBe('out.document.md');
     expect(outputFilePath('out.json', '../x', 'application/x-unknown')).toBe('out.___x.bin');
+    expect(outputFilePath('out.json', 'audio', 'constructor')).toBe('out.audio.bin');
+    expect(outputFilePath('out.json', 'audio', '__proto__')).toBe('out.audio.bin');
   });
 
   it('saves each file next to the body, which stays exactly as sent (human mode)', async () => {

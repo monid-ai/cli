@@ -551,7 +551,9 @@ const EXTENSIONS: Record<string, string> = {
 export function outputFilePath(path: string, key: string, contentType: string): string {
   const base = basename(path, extname(path)) || 'output';
   const name = key.replace(/[^A-Za-z0-9_-]/g, '_') || 'file';
-  const ext = EXTENSIONS[contentType.split(';')[0]!.trim().toLowerCase()] ?? 'bin';
+  const mime = contentType.split(';')[0]!.trim().toLowerCase();
+  // Own keys only: `constructor` or `__proto__` must not resolve to Object's members.
+  const ext = Object.hasOwn(EXTENSIONS, mime) ? EXTENSIONS[mime]! : 'bin';
   return join(dirname(path), `${base}.${name}.${ext}`);
 }
 
