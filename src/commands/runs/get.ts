@@ -71,7 +71,7 @@ export const runsGetCommand = new Command()
 
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
-        const saved = output ? await writeRunOutputJson(doc, output) : doc;
+        const saved = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -94,7 +94,7 @@ export const runsGetCommand = new Command()
       // Write the --save and -o files if requested (JSON mode wrote them above)
       if (save && !json) saveRun(result, save);
       savedRun = true;
-      if (output && !json) await writeRunOutput(result, output);
+      if (output && !json) await writeRunOutput(result, output, false, save ? [save] : []);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
     } catch (err) {

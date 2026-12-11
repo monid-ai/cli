@@ -244,6 +244,28 @@ describe('files in the output', () => {
     expect(process.exitCode ?? 0).toBe(0);
   });
 
+  it('never saves a file over the --save file, and numbers names that differ only in case', async () => {
+    stubFetch((url) => new Response(url));
+    const path = join(dir, 'clash.json');
+    const keep = join(dir, 'clash.audio.mp3');
+    const Audio = { ...audio, download_link: 'https://sfs.monid.ai/AUDIO?e=1' };
+    const saved = await writeRunOutputJson(makeRun({ output: { duration: 3, audio, Audio } }), path, [keep]);
+    expect(saved).toMatchObject({
+      outputFiles: { audio: join(dir, 'clash.audio-2.mp3'), Audio: join(dir, 'clash.Audio-3.mp3') },
+    });
+    expect(existsSync(keep)).toBe(false);
+    expect(readFileSync(join(dir, 'clash.Audio-3.mp3'), 'utf-8')).toBe(Audio.download_link);
+  });
+
+  it('records a field named __proto__', async () => {
+    stubFetch(() => new Response('MP3'));
+    const path = join(dir, 'proto.json');
+    const output = JSON.parse(`{"duration": 3, "__proto__": ${JSON.stringify(audio)}}`);
+    const saved = await writeRunOutputJson(makeRun({ output }), path);
+    const files = 'outputFiles' in saved ? saved.outputFiles : undefined;
+    expect(Object.entries(files ?? {})).toEqual([['__proto__', join(dir, 'proto.__proto__.mp3')]]);
+  });
+
   it('reports a failed file download in --json without failing the command', async () => {
     stubFetch(() => new Response('gone', { status: 404 }));
     const path = join(dir, 'gone.json');

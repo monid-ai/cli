@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, extname, join, dirname } from 'node:path';
+import { basename, extname, join, dirname, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
@@ -611,19 +611,27 @@ export interface OutputFilesResult {
  * Save each file in the output next to `path` (see `findOutputFiles`), so
  * an agent has it before its link expires. Best effort: a file that is too
  * large or fails to download is reported in `skipped` and keeps its link in
- * the body; it never fails the command.
+ * the body; it never fails the command. Never writes over `path` or any of
+ * `keep` (the `--save` file).
  */
-async function saveOutputFiles(output: Record<string, unknown>, path: string): Promise<OutputFilesResult | undefined> {
+async function saveOutputFiles(
+  output: Record<string, unknown>,
+  path: string,
+  keep: string[],
+): Promise<OutputFilesResult | undefined> {
   const files = findOutputFiles(output);
   if (files.length === 0) return undefined;
-  const result: OutputFilesResult = { saved: {}, skipped: {} };
-  const used = new Set<string>();
+  // Null prototype: an output field named `__proto__` must still be recorded.
+  const result: OutputFilesResult = { saved: Object.create(null), skipped: Object.create(null) };
+  // Compared without case: on macOS and Windows `Image.png` and `image.png`
+  // are one file. Two field names can also clean to one (`a.b`, `a_b`).
+  const id = (p: string) => resolve(p).toLowerCase();
+  const used = new Set([path, ...keep].map(id));
   for (const { key, link, contentType } of files) {
-    // Two field names can clean to one (`a.b`, `a_b`): number the later ones.
     const first = outputFilePath(path, key, contentType);
     let dest = first;
-    for (let i = 2; used.has(dest); i++) dest = first.replace(/(\.[^.]+)$/, `-${i}$1`);
-    used.add(dest);
+    for (let i = 2; used.has(id(dest)); i++) dest = first.replace(/(\.[^.]+)$/, `-${i}$1`);
+    used.add(id(dest));
     try {
       await downloadTo(link, dest, MAX_OUTPUT_FILE_BYTES);
       result.saved[key] = dest;
@@ -653,11 +661,15 @@ function uniquePartPath(path: string): string {
  * Write the output to `path`: the body itself, downloaded when it overflowed.
  * Files inside the body are saved next to it (`saveOutputFiles`).
  */
-async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<OutputFilesResult | undefined> {
+async function saveRunOutput(
+  output: Record<string, unknown>,
+  path: string,
+  keep: string[],
+): Promise<OutputFilesResult | undefined> {
   const link = findOverflowLink(output);
   if (!link) {
     writeFileSync(path, JSON.stringify(output, null, 2));
-    return saveOutputFiles(output, path);
+    return saveOutputFiles(output, path, keep);
   }
   try {
     await downloadTo(link, path);
@@ -681,6 +693,8 @@ export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
   json?: boolean,
+  /** Files the run's files must not be saved over (the `--save` file). */
+  keep: string[] = [],
 ): Promise<OutputFilesResult | undefined> {
   const output = resolveOutput(data);
   if (!output) {
@@ -691,7 +705,7 @@ export async function writeRunOutput(
   }
   let files: OutputFilesResult | undefined;
   try {
-    files = await saveRunOutput(output, path);
+    files = await saveRunOutput(output, path, keep);
   } catch (err) {
     if (json || !(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
@@ -722,10 +736,11 @@ export async function writeRunOutput(
 export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>>(
   data: T,
   path: string,
+  keep: string[] = [],
 ): Promise<T | SavedRunJson<T> | (T & { outputError: { path: string; message: string } })> {
   let files: OutputFilesResult | undefined;
   try {
-    files = await writeRunOutput(data, path, true);
+    files = await writeRunOutput(data, path, true, keep);
   } catch (err) {
     process.exitCode = 1;
     const message = err instanceof Error ? err.message : String(err);
