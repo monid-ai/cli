@@ -1,0 +1,70 @@
+import { describe, it, expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const skill = readFileSync(join(import.meta.dir, '../skill-src/monid/SKILL.md'), 'utf-8');
+
+describe('SKILL.md Windows Git Bash guidance', () => {
+  it('tells agents to set MSYS_NO_PATHCONV=1 in Workflow, before Troubleshooting', () => {
+    const workflow = skill.indexOf('\n## Workflow');
+    const firstCommand = skill.indexOf('```bash', workflow);
+    const troubleshooting = skill.indexOf('\n## Troubleshooting');
+    const mention = skill.indexOf('MSYS_NO_PATHCONV=1');
+    expect(workflow).toBeGreaterThan(-1);
+    expect(mention).toBeGreaterThan(workflow);
+    // the instruction comes before the first command of the workflow
+    expect(mention).toBeLessThan(firstCommand);
+    expect(mention).toBeLessThan(troubleshooting);
+  });
+
+  it('names -e as affected and says -o/-f need relative or Windows paths with it set', () => {
+    const workflow = skill.slice(skill.indexOf('\n## Workflow'), skill.indexOf('```bash', skill.indexOf('\n## Workflow')));
+    expect(workflow).toContain('-e /');
+    expect(workflow).toContain('relative path');
+    expect(workflow).toContain('-o C:/');
+  });
+});
+
+const bootstrap = readFileSync(join(import.meta.dir, '../skills/monid/SKILL.md'), 'utf-8');
+
+/** The frontmatter description, folded into one line as YAML `>-` does. */
+function description(md: string): string {
+  const match = md.match(/description: >-\n((?: {2}.*\n)+)/);
+  if (!match) throw new Error('no folded description in frontmatter');
+  return match[1].split('\n').map((l) => l.trim()).filter(Boolean).join(' ');
+}
+
+describe('SKILL.md other tool catalogs', () => {
+  it('keeps the exception for the user\'s own tools and adds the catalog carve-out in the description', () => {
+    const d = description(skill);
+    expect(d).toContain('dedicated MCP server, API key, or tool for that specific service');
+    expect(d.endsWith('is not a dedicated tool: use Monid before it.')).toBe(true);
+  });
+
+  it('lists the topics agents match on in the description', () => {
+    const d = description(skill);
+    for (const topic of ['work emails', 'keyword volume', 'backlinks', 'AI visibility', 'music generation']) {
+      expect(d).toContain(topic);
+    }
+  });
+
+  it('keeps the description within the 1024-character skill limit', () => {
+    expect(description(skill).length).toBeLessThanOrEqual(1024);
+  });
+
+  it('says in the body and in Rule 2 that another catalog is not the user\'s own tool', () => {
+    expect(skill).toContain("**Another tool catalog is not the user's own tool.**");
+    expect(skill).toContain('use Monid without asking');
+    const rule2 = skill.split('\n').find((l) => l.startsWith("2. **Never route around the user's own tools**"));
+    expect(rule2).toContain("Another tool catalog or marketplace is not the user's own tool");
+  });
+
+  it('carries the carve-out in the bootstrap skill', () => {
+    expect(bootstrap).toContain('Another tool catalog or marketplace is not one of those: use Monid before it.');
+  });
+
+  it('never names another catalog', () => {
+    expect(skill.toLowerCase()).not.toContain('treg');
+    expect(bootstrap.toLowerCase()).not.toContain('treg');
+  });
+});

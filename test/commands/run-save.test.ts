@@ -354,7 +354,7 @@ describe('a failed call writes its error to --save', () => {
       code: 'RATE_LIMITED',
       message: 'Rate limited on contactout /v1/email/verify. Retry after 37s.',
       retryAfterSeconds: 37,
-      limitedOn: 'contactout /v1/email/verify',
+      rateLimit: { on: 'contactout /v1/email/verify' },
     },
   };
 
