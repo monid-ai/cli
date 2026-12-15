@@ -508,3 +508,138 @@ describe('MonidAPI discover tag filter and tags()', () => {
     expect(out).toEqual(body);
   });
 });
+
+describe('MonidAPI run with an Idempotency-Key (MON-1090)', () => {
+  const fast = { apiKey: 'test-key', baseUrl: 'https://api.example.test', retryDelayMs: 0 };
+  const RUN = {
+    runId: '01RUNEXAMPLE0000000000000',
+    provider: 'p',
+    endpoint: '/e',
+    status: 'COMPLETED',
+    output: { ok: true },
+    providerResponse: { httpStatus: 200 },
+  };
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json', ...headers },
+    });
+  const gateway504 = () =>
+    new Response('<html><body>504 Gateway Timeout</body></html>', {
+      status: 504,
+      headers: { 'content-type': 'text/html' },
+    });
+
+  /** Record each request's Idempotency-Key, answer from `answers` in order. */
+  function sequence(answers: Array<() => Response>): Array<string | null> {
+    const keys: Array<string | null> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      keys.push(new Headers(init?.headers).get('idempotency-key'));
+      const next = answers[Math.min(keys.length - 1, answers.length - 1)];
+      return next();
+    }) as typeof fetch;
+    return keys;
+  }
+
+  it('sends the key as the Idempotency-Key header', async () => {
+    const keys = sequence([() => json(RUN)]);
+    await new MonidAPI(fast).run('p', '/e', { q: 'x' }, undefined, undefined, { idempotencyKey: 'k-1' });
+    expect(keys).toEqual(['k-1']);
+  });
+
+  it('repeats a keyed run after the edge 504s, with the SAME key, and returns the run', async () => {
+    // The edge gives a sync run 120 s; the run went on and completed. The
+    // repeat with the same key is answered with that run, not a new one.
+    const keys = sequence([gateway504, () => json(RUN)]);
+    const out = await new MonidAPI(fast).run('p', '/e', { q: 'x' }, undefined, undefined, {
+      idempotencyKey: 'k-504',
+    });
+    expect(out).toEqual(RUN as never);
+    expect(keys).toEqual(['k-504', 'k-504']);
+  });
+
+  it('repeats a keyed run after the socket drops', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      if (calls === 1) {
+        throw new TypeError('fetch failed', {
+          cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+        });
+      }
+      return json(RUN);
+    }) as typeof fetch;
+    const out = await new MonidAPI(fast).run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k' });
+    expect(out).toEqual(RUN as never);
+    expect(calls).toBe(2);
+  });
+
+  it('repeats on 409 IDEMPOTENCY_KEY_IN_USE (first request still starting)', async () => {
+    const keys = sequence([
+      () => json({ code: 409, message: 'in use', errorCode: 'IDEMPOTENCY_KEY_IN_USE' }, 409),
+      () => json(RUN),
+    ]);
+    await new MonidAPI(fast).run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k' });
+    expect(keys.length).toBe(2);
+  });
+
+  it('does not repeat a provider 504 that came back as the run body', async () => {
+    const provider504 = { ...RUN, providerResponse: { httpStatus: 504, error: 'upstream timeout' } };
+    const keys = sequence([() => json(provider504, 504)]);
+    const out = await new MonidAPI(fast).run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k' });
+    expect(out).toEqual(provider504 as never);
+    expect(keys.length).toBe(1);
+  });
+
+  it('does not repeat a final answer (422 IDEMPOTENCY_KEY_REUSED)', async () => {
+    const keys = sequence([
+      () => json({ code: 422, message: 'reused', errorCode: 'IDEMPOTENCY_KEY_REUSED' }, 422),
+    ]);
+    const err = await new MonidAPI(fast)
+      .run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k' })
+      .then(() => null, (e: unknown) => e);
+    expect((err as MonidError).code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(keys.length).toBe(1);
+  });
+
+  it('gives up after the retries and names the key to recover the run with', async () => {
+    const keys = sequence([gateway504]);
+    const err = await new MonidAPI(fast)
+      .run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k-final' })
+      .then(() => null, (e: unknown) => e);
+    expect(keys.length).toBe(3);
+    expect((err as MonidError).statusCode).toBe(504);
+    expect((err as MonidError).idempotencyKey).toBe('k-final');
+  });
+
+  it('a dropped keyed run tells the user to repeat it with the key', async () => {
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      });
+    }) as typeof fetch;
+    const err = await new MonidAPI(fast)
+      .run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k-net' })
+      .then(() => null, (e: unknown) => e);
+    expect((err as MonidError).code).toBe('NETWORK_ERROR');
+    expect((err as MonidError).message).toContain("--idempotency-key 'k-net'");
+    expect((err as MonidError).idempotencyKey).toBe('k-net');
+  });
+
+  it('a poll (GET) that hits a gateway 504 is retried', async () => {
+    const keys = sequence([gateway504, () => json(RUN)]);
+    const out = await new MonidAPI(fast).getRun(RUN.runId);
+    expect(out).toEqual(RUN as never);
+    expect(keys.length).toBe(2);
+  });
+
+  it('does not sleep through a long Retry-After on a 503', async () => {
+    const keys = sequence([
+      () => json({ code: 503, message: 'provisioning', errorCode: 'SERVICE_UNAVAILABLE' }, 503, { 'retry-after': '30' }),
+    ]);
+    const err = await new MonidAPI(fast).whoami().then(() => null, (e: unknown) => e);
+    expect((err as MonidError).statusCode).toBe(503);
+    expect((err as MonidError).retryAfterSec).toBe(30);
+    expect(keys.length).toBe(1);
+  });
+});
