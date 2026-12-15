@@ -88,7 +88,7 @@ export const runsGetCommand = new Command()
         } else {
           succeedSpinner(`Run status: ${result.status}`);
         }
-        formatRunDetail(result);
+        formatRunDetail(result, output);
       }
 
       // Write the --save and -o files if requested (JSON mode wrote them above)

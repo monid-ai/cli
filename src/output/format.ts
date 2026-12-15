@@ -511,6 +511,23 @@ export function findOutputFiles(output: Record<string, unknown>): { key: string;
   });
 }
 
+/**
+ * When the output is only the overflow download link, the line telling the
+ * user the body was not returned inline and how to save it, else undefined.
+ *
+ * Exported for tests.
+ */
+export function overflowNotice(runId: string, output: Record<string, unknown> | undefined): string | undefined {
+  if (!findOverflowLink(output)) return undefined;
+  const env = Object.values(output!)[0] as Record<string, unknown>;
+  const expires = typeof env.link_expires_at === 'string' ? ` (link expires ${env.link_expires_at})` : '';
+  const id = /^[A-Za-z0-9_-]+$/.test(runId) ? runId : `'${runId.replace(/'/g, "'\\''")}'`;
+  return (
+    `The response was too large to return inline: Output holds a download link to the body${expires}, ` +
+    `not the result itself. Save the body with: monid runs get -r ${id} -o out.json`
+  );
+}
+
 /** Common types the API's files use; anything else is saved as `.bin`. */
 const EXTENSIONS: Record<string, string> = {
   'audio/mpeg': 'mp3',
@@ -813,7 +830,11 @@ export function saveRun<T extends object>(
   }
 }
 
-export function formatRunDetail(data: RunDetailResponse): void {
+export function formatRunDetail(
+  data: RunDetailResponse,
+  /** The `-o` file the body is about to be written to, if any. */
+  outputPath?: string,
+): void {
   console.log();
   console.log(chalk.bold('Run Details'));
   console.log(chalk.gray('─'.repeat(40)));
@@ -866,6 +887,15 @@ export function formatRunDetail(data: RunDetailResponse): void {
     console.log();
     console.log(chalk.bold('Output'));
     console.log(JSON.stringify(output, null, 2));
+    // `-o` downloads the body itself; without it, say that the Output above
+    // is a pointer, not the result, so it isn't mistaken for an empty one.
+    if (!outputPath) {
+      const notice = overflowNotice(data.runId, output);
+      if (notice) {
+        console.log();
+        console.log(chalk.yellow(notice));
+      }
+    }
   }
 
   if (data.stoppable) {
