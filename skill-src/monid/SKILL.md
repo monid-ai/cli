@@ -195,7 +195,7 @@ Each command supports `--help` for full usage. Here's what's available:
 | `monid discover` | Search for data endpoints using natural language (`-q <query>`, `-l <limit>`, `-s <minScore>`, `-u` to include endpoints in outage, `-t/--tags <tag,...>` keep any of these tags, `-x/--exclude-tags <tag,...>` drop any of these tags). Alternatives are listed under each result |
 | `monid tags` | List the endpoint tags and what they mean (no API key required, `-j`) |
 | `monid inspect` | Get full details and input schema for a specific endpoint (`-p <provider> -e <endpoint>`) |
-| `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--path` for path params, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON) |
+| `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--query-file` for a query params file, `--path` for path params, `--path-file` for a path params file, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON) |
 | `monid runs list` | List recent runs (`-l <limit>`, `--cursor` for pagination) |
 | `monid runs get` | Get run status and results (`-r <runId>` or the run ID as a positional argument, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON). With the positional form put the ID before `-w`: `-w` takes an optional number and would swallow it |
 | `monid runs stop` | Stop an in-progress run (`-r <runId>` or positional). Not all runs can be stopped |
@@ -392,7 +392,7 @@ monid run -p apify -e /damilo/google-maps-scraper \
   -f params.json -w -o results.json
 ```
 
-On Windows PowerShell 5.1, prefer `-f` over `-i`: inline JSON loses its double quotes there (see Troubleshooting).
+On Windows PowerShell 5.1, prefer `-f`, `--query-file` and `--path-file` over `-i`, `--query` and `--path`: inline JSON loses its double quotes there (see Troubleshooting).
 
 ---
 
@@ -616,22 +616,18 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **"Endpoint not found" on Windows Git Bash** — set `MSYS_NO_PATHCONV=1` up front (see [Workflow](#workflow)). Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
 
-**`Invalid JSON input` / `Invalid JSON for --query` on Windows PowerShell** — Windows PowerShell 5.1 strips the double quotes inside an argument when it starts a native program, so `-i '{"q": "ai"}'` reaches `monid` as `{q: ai}`. Two fixes:
+**`Invalid JSON for -i` / `Invalid JSON for --query` / `No arguments allowed` on Windows PowerShell** — Windows PowerShell 5.1 strips the double quotes inside an argument when it starts a native program, so `-i '{"q": "ai news"}'` reaches `monid` as `{q: ai news}` (or is split at the space, giving `No arguments allowed`). Put the JSON in files instead: `-f` for the body, `--query-file` for query params, `--path-file` for path params. Save them as UTF-8 (a byte-order mark is fine). Don't use `>` or `Out-File` without `-Encoding utf8`: in 5.1 they write UTF-16, which the CLI rejects:
 
-- **Body (`-i`)**: put the JSON in a file and pass `-f`. Save it as UTF-8 (a byte-order mark is fine). Don't use `>` or `Out-File` without `-Encoding utf8`: in 5.1 they write UTF-16, which the CLI rejects:
+```powershell
+[System.IO.File]::WriteAllText("$PWD\body.json", '{"q": "ai", "limit": 5}')
+[System.IO.File]::WriteAllText("$PWD\query.json", '{"limit": 10}')
+[System.IO.File]::WriteAllText("$PWD\path.json", '{"userId": "12345"}')
+monid run -p some-provider -e '/users/{userId}/posts' -f body.json --query-file query.json --path-file path.json -w -o out.json
+```
 
-  ```powershell
-  [System.IO.File]::WriteAllText("$PWD\params.json", '{"q": "ai", "limit": 5}')
-  monid run -p some-provider -e /some/endpoint -f params.json -w -o out.json
-  ```
+Inline JSON also works in 5.1 if you escape every inner double quote as `\"` (`--query '{\"limit\": 10}'`). Don't add that escaping in bash, zsh, Git Bash or PowerShell 7.3+, where the plain `'{"key": "value"}'` form is right. Quote an endpoint that contains `{` `}`.
 
-- **`--query` and `--path`** have no file option. In Windows PowerShell 5.1, escape every inner double quote as `\"`, and quote an endpoint that contains `{` `}`:
-
-  ```powershell
-  monid run -p some-provider -e '/users/{userId}/posts' --path '{\"userId\": \"12345\"}' --query '{\"limit\": 10}' -w -o out.json
-  ```
-
-  The same escaping works for `-i`. Don't add it in bash, zsh or Git Bash, where the plain `'{"key": "value"}'` form is right. PowerShell 7.3+ also takes the plain form when it runs the npm `monid.ps1` shim (the default); if inline JSON still fails there, for example because only `monid.cmd` is installed, pass the body with `-f`.
+`-o` files are UTF-8 without a byte-order mark. Windows PowerShell 5.1 reads such files as ANSI, so non-ASCII text looks garbled; read them with `Get-Content -Encoding UTF8 out.json` (or `[System.IO.File]::ReadAllText`).
 
 **"Feedback is not available for this workspace yet."** — `monid feedback` isn't enabled for this workspace. Don't retry; continue without it.
 

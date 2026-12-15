@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readJsonInputFile } from '../../src/utils/input-file.js';
+import { parseJsonArg, readJsonInputFile } from '../../src/utils/input-file.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'monid-input-file-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -34,5 +34,33 @@ describe('readJsonInputFile', () => {
 
   it('says the file could not be read when it is missing', () => {
     expect(() => readJsonInputFile(join(dir, 'missing.json'))).toThrow(/Failed to read input file/);
+  });
+});
+
+describe('parseJsonArg', () => {
+  it('parses inline JSON and ignores a leading BOM', () => {
+    expect(parseJsonArg('\ufeff{"q":"a"}', '--query')).toEqual({ q: 'a' });
+  });
+
+  it('accepts a trailing CRLF outside string values', () => {
+    expect(parseJsonArg('{"q":"a"}\r\n', '-i')).toEqual({ q: 'a' });
+  });
+
+  it('points at quotes stripped by the shell', () => {
+    expect(() => parseJsonArg('{q: ai}', '--query')).toThrow(/--query.*no double quotes.*\{q: ai\}.*PowerShell/);
+  });
+
+  it('names a raw carriage return inside a string and where it is', () => {
+    expect(() => parseJsonArg('{"pageId":"1\r"}', '--query')).toThrow(/carriage return.*position 12/);
+  });
+
+  it('keeps the parser message for other errors', () => {
+    expect(() => parseJsonArg('{"a":1', '--path')).toThrow(/Invalid JSON for --path: .+/);
+  });
+});
+
+describe('readJsonInputFile diagnostics', () => {
+  it('names a raw carriage return inside a string value', () => {
+    expect(() => readJsonInputFile(file('cr.json', '{"q":"a\r"}'))).toThrow(/not valid JSON.*carriage return/);
   });
 });

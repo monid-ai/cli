@@ -1,9 +1,9 @@
 import chalk from 'chalk';
-import { Command } from '@cliffy/command';
+import { Command, ValidationError } from '@cliffy/command';
 import { MonidAPI } from '../api/client.js';
 import { ConfigManager } from '../config/manager.js';
 import { handleError, MonidError, withRunContext } from '../utils/error.js';
-import { readJsonInputFile } from '../utils/input-file.js';
+import { parseJsonArg, readJsonInputFile } from '../utils/input-file.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
 import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun } from '../output/format.js';
 import {
@@ -17,6 +17,22 @@ import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse } from '../api/types.js';
 
+/**
+ * When a shell strips the double quotes from inline JSON (Windows PowerShell
+ * 5.1 through the npm cmd shim), `{"q": "a b"}` arrives as `{q: a b}` and is
+ * split at the space, so cliffy only sees stray arguments. Say why.
+ */
+function strippedQuotesHint(error: Error): void {
+  if (!(error instanceof ValidationError) || !error.message.startsWith('No arguments allowed')) return;
+  console.error(
+    `error: ${error.message}\n` +
+      'If you passed inline JSON with -i, --query or --path, your shell probably removed its double quotes ' +
+      'and split it at spaces (Windows PowerShell 5.1 does this). Put the JSON in a file and pass it with ' +
+      '-f, --query-file or --path-file, or escape each inner double quote as \\".',
+  );
+  process.exit(error.exitCode);
+}
+
 export const runCommand = new Command()
   .name('run')
   .description('Execute a data endpoint and retrieve results.')
@@ -26,20 +42,25 @@ export const runCommand = new Command()
   .option('-e, --endpoint <endpoint:string>', 'Endpoint name.', {
     required: true,
   })
-  .option('-i, --input <input:string>', 'Body input JSON string.')
+  .option('-i, --input <input:string>', 'Body input JSON string.', { conflicts: ['input-file'] })
   .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.')
-  .option('--query <query:string>', 'Query parameters JSON string.')
-  .option('--path <path:string>', 'Path parameters JSON string.')
+  .option('--query <query:string>', 'Query parameters JSON string.', { conflicts: ['query-file'] })
+  .option('--query-file <queryFile:string>', 'Read query parameters from a JSON file.')
+  .option('--path <path:string>', 'Path parameters JSON string.', { conflicts: ['path-file'] })
+  .option('--path-file <pathFile:string>', 'Read path parameters from a JSON file.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.')
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
   .option('-j, --json', 'Output as JSON.')
+  .error(strippedQuotesHint)
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
     const input = options.input as string | undefined;
     const inputFile = options.inputFile as string | undefined;
     const queryRaw = options.query as string | undefined;
     const pathRaw = options.path as string | undefined;
+    const queryFile = options.queryFile as string | undefined;
+    const pathFile = options.pathFile as string | undefined;
 
     // Set as soon as the server has created a run, so a later failure
     // (a poll error, a --wait timeout) can still say which run to resume.
@@ -58,37 +79,13 @@ export const runCommand = new Command()
         );
       }
 
-      // Parse body input
-      let bodyData: Record<string, unknown> | undefined;
-      if (input) {
-        try {
-          bodyData = JSON.parse(input);
-        } catch {
-          throw new Error('Invalid JSON input. Use -i \'{"key": "value"}\' format.');
-        }
-      } else if (inputFile) {
-        bodyData = readJsonInputFile(inputFile);
-      }
-
-      // Parse query params
-      let queryParams: Record<string, unknown> | undefined;
-      if (queryRaw) {
-        try {
-          queryParams = JSON.parse(queryRaw);
-        } catch {
-          throw new Error('Invalid JSON for --query. Use --query \'{"key": "value"}\' format.');
-        }
-      }
-
-      // Parse path params
-      let pathParams: Record<string, unknown> | undefined;
-      if (pathRaw) {
-        try {
-          pathParams = JSON.parse(pathRaw);
-        } catch {
-          throw new Error('Invalid JSON for --path. Use --path \'{"key": "value"}\' format.');
-        }
-      }
+      // Parse body, query and path input: inline JSON or a JSON file.
+      const bodyData = input ? parseJsonArg(input, '-i')
+        : inputFile ? readJsonInputFile(inputFile) : undefined;
+      const queryParams = queryRaw ? parseJsonArg(queryRaw, '--query')
+        : queryFile ? readJsonInputFile(queryFile) : undefined;
+      const pathParams = pathRaw ? parseJsonArg(pathRaw, '--path')
+        : pathFile ? readJsonInputFile(pathFile) : undefined;
 
       const api = new MonidAPI({ apiKey: active.credential.key });
 
