@@ -5,7 +5,7 @@ import { ConfigManager } from '../config/manager.js';
 import { handleError, MonidError, withRunContext } from '../utils/error.js';
 import { readJsonInputFile } from '../utils/input-file.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
-import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun } from '../output/format.js';
+import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun, rateLimitText } from '../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -123,6 +123,8 @@ export const runCommand = new Command()
             const statusColor = httpStatus >= 400 ? chalk.red : httpStatus >= 200 && httpStatus < 300 ? chalk.green : chalk.yellow;
             console.log(`Response: ${statusColor(String(httpStatus))}`);
           }
+          const quota = rateLimitText(runRes.rateLimit);
+          if (quota) console.log(`Rate limit: ${quota}`);
           formatHints(runRes.hints ?? runRes.usage);
           if (updateInfo) printUpdateNotice(updateInfo);
         }
@@ -163,6 +165,10 @@ export const runCommand = new Command()
           (r) => isTerminalRunStatus(r.status),
           timeoutMs,
         );
+        // The poll's answer carries no quota; keep what the run call left.
+        if (runRes.rateLimit && result.rateLimit === undefined) {
+          result = { ...result, rateLimit: runRes.rateLimit };
+        }
       }
 
       const updateInfo = await config.getUpdateInfo();

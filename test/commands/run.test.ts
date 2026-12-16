@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 const ENTRY = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
 
 // The sync POST /v1/run answer under test, set per case.
-let reply: { status: number; body: unknown } = { status: 200, body: {} };
+let reply: { status: number; body: unknown; headers?: Record<string, string> } = { status: 200, body: {} };
 // Optional answer for GET /v1/runs/:id (the --wait poll); defaults to `reply`.
 let pollReply: { status: number; body: unknown } | undefined;
 const server = Bun.serve({
   port: 0,
   fetch: (req) => {
     const r = req.method === 'GET' && pollReply ? pollReply : reply;
-    return Response.json(r.body, { status: r.status });
+    return Response.json(r.body, { status: r.status, headers: req.method === 'POST' ? reply.headers : undefined });
   },
 });
 afterAll(() => server.stop(true));
@@ -39,7 +39,16 @@ async function run(
   body: unknown,
   ...extra: string[]
 ): Promise<{ code: number; out: string; err: string }> {
-  reply = { status, body };
+  return runWithHeaders(status, body, undefined, ...extra);
+}
+
+async function runWithHeaders(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> | undefined,
+  ...extra: string[]
+): Promise<{ code: number; out: string; err: string }> {
+  reply = { status, body, headers };
   const proc = Bun.spawn([process.execPath, ENTRY, 'run', '-p', 'contactout', '-e', '/v1/email/verify', ...extra], {
     env: {
       ...process.env,
@@ -164,5 +173,49 @@ describe('monid run -f: input file encoding', () => {
     const { code, err } = await run(200, completed(200), '-f', path);
     expect(err).not.toContain('input file');
     expect(code).toBe(0);
+  });
+});
+
+// The API sends the binding limit's quota on every allowed POST /v1/run as
+// `RateLimit-*` headers (prod: a free sft call answered 50 / 49 / 1680).
+// Agents running batches against a shared free cap need it BEFORE the 429.
+describe('monid run: remaining quota from RateLimit-* headers', () => {
+  const quotaHeaders = { 'RateLimit-Limit': '50', 'RateLimit-Remaining': '49', 'RateLimit-Reset': '1680' };
+
+  it('--json carries rateLimit {limit, remaining, reset}', async () => {
+    const { code, out } = await runWithHeaders(200, completed(200), quotaHeaders, '--json');
+    expect(code).toBe(0);
+    expect(JSON.parse(out).rateLimit).toEqual({ limit: 50, remaining: 49, reset: 1680 });
+  });
+
+  it('the human output names what is left and when more comes', async () => {
+    const { code, out } = await runWithHeaders(200, completed(200), quotaHeaders);
+    expect(code).toBe(0);
+    expect(out).toContain('Rate limit: 49 of 50 left, more in 28m');
+  });
+
+  it('after --wait, the quota of the run call is kept', async () => {
+    pollReply = { status: 200, body: completed(200) };
+    try {
+      const { code, out } = await runWithHeaders(
+        202,
+        { runId: '01M4Z0C45J63GV8C76P6YJRFTK', status: 'RUNNING', provider: 'contactout', endpoint: '/v1/email/verify' },
+        quotaHeaders,
+        '-w',
+        '30',
+        '--json',
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(out).rateLimit).toEqual({ limit: 50, remaining: 49, reset: 1680 });
+    } finally {
+      pollReply = undefined;
+    }
+  });
+
+  it('no headers → no rateLimit field and no line', async () => {
+    const json = await run(200, completed(200), '--json');
+    expect(JSON.parse(json.out).rateLimit).toBeUndefined();
+    const human = await run(200, completed(200));
+    expect(human.out).not.toContain('Rate limit:');
   });
 });
