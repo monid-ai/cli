@@ -813,7 +813,18 @@ export function saveRun<T extends object>(
   }
 }
 
-export function formatRunDetail(data: RunDetailResponse): void {
+export interface RunDetailOptions {
+  /**
+   * `-o <file>`: the body goes to this file, so the human view leaves a
+   * success body out of stdout (it can be megabytes, and a text header
+   * followed by JSON is neither readable nor parseable). A provider error
+   * body is still shown: it is small and says what to do next. Mirrors what
+   * `--json` with `-o` leaves out (`writeRunOutputJson`).
+   */
+  outputFile?: string;
+}
+
+export function formatRunDetail(data: RunDetailResponse, opts: RunDetailOptions = {}): void {
   console.log();
   console.log(chalk.bold('Run Details'));
   console.log(chalk.gray('─'.repeat(40)));
@@ -861,11 +872,11 @@ export function formatRunDetail(data: RunDetailResponse): void {
     formatStructuredInput(normalizedInput);
   }
 
-  const output = resolveOutput(data);
-  if (output) {
+  const source = resolveOutputSource(data);
+  if (source && !(opts.outputFile && source.field !== 'error')) {
     console.log();
     console.log(chalk.bold('Output'));
-    console.log(JSON.stringify(output, null, 2));
+    console.log(JSON.stringify(source.body, null, 2));
   }
 
   if (data.stoppable) {

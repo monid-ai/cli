@@ -279,6 +279,55 @@ describe('JSON stdout when the file was written', () => {
   });
 });
 
+// Human mode with -o: the body is in the file, so stdout must not carry a
+// "Run Details" text header followed by the whole JSON body, and a successful
+// run must exit 0.
+describe('human stdout when -o wrote the body', () => {
+  const marker = 'BODY-MARKER-'.repeat(50);
+  const cases = [
+    { name: 'run', args: ['run', '-p', 'apify', '-e', '/tweets'], mock: () => run },
+    { name: 'runs get', args: ['runs', 'get', '-r', 'run-a'], mock: () => getRun },
+  ] as const;
+
+  for (const c of cases) {
+    it(`${c.name} -o leaves a successful body out of stdout and exits 0`, async () => {
+      const body = { data: [{ text: marker }] };
+      (c.mock() as Mock<any>).mockResolvedValue(response({ output: body, providerResponse: { httpStatus: 200 } }));
+
+      await cli.parse([...c.args, '-o', outputPath]);
+
+      expect(JSON.parse(readFileSync(outputPath, 'utf-8'))).toEqual(body);
+      expect(stdout()).not.toContain(marker);
+      expect(stdout()).toContain(`Output written to ${outputPath}`);
+      expect(stdout()).toContain('run-a');
+      expect(process.exitCode || 0).toBe(0);
+    });
+
+    it(`${c.name} -o still shows a provider error body`, async () => {
+      const error = { message: marker };
+      (c.mock() as Mock<any>).mockResolvedValue(
+        response({ output: null as never, providerResponse: { httpStatus: 404, error } }),
+      );
+
+      await cli.parse([...c.args, '-o', outputPath]);
+
+      expect(JSON.parse(readFileSync(outputPath, 'utf-8'))).toEqual(error);
+      expect(stdout()).toContain(marker);
+    });
+
+    it(`${c.name} without -o still prints the body`, async () => {
+      (c.mock() as Mock<any>).mockResolvedValue(
+        response({ output: { data: [marker] }, providerResponse: { httpStatus: 200 } }),
+      );
+
+      await cli.parse(c.args as unknown as string[]);
+
+      expect(stdout()).toContain(marker);
+      expect(process.exitCode || 0).toBe(0);
+    });
+  }
+});
+
 describe('JSON stdout when the file cannot be written', () => {
   const data = { items: [7] };
   const cases = [
