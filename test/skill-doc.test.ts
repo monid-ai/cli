@@ -24,6 +24,11 @@ describe('SKILL.md Windows PowerShell guidance', () => {
     expect(section).toContain(String.raw`--query '{\"limit\": 10}'`);
   });
 
+  it('says PowerShell 7.3+ takes plain JSON only through the monid.ps1 shim, not monid.cmd', () => {
+    expect(section).toContain('`monid.ps1` shim');
+    expect(section).toContain('only `monid.cmd` is installed');
+  });
+
   it('says how to read -o files with non-ASCII text in PowerShell 5.1', () => {
     expect(section).toContain('Get-Content -Encoding UTF8');
   });

@@ -54,6 +54,13 @@ describe('parseJsonArg', () => {
     expect(() => parseJsonArg('{"pageId":"1\r"}', '--query')).toThrow(/carriage return.*position 12/);
   });
 
+  it('keeps the parser message for quote-free arrays that need no quotes', () => {
+    for (const v of ['[true,]', '[null,]', '[1e5,]']) {
+      expect(() => parseJsonArg(v, '--query')).toThrow(/Invalid JSON for --query/);
+      expect(() => parseJsonArg(v, '--query')).not.toThrow(/no double quotes/);
+    }
+  });
+
   it('keeps the parser message for other errors', () => {
     expect(() => parseJsonArg('{"a":1', '--path')).toThrow(/Invalid JSON for --path: .+/);
   });
@@ -62,5 +69,11 @@ describe('parseJsonArg', () => {
 describe('readJsonInputFile diagnostics', () => {
   it('names a raw carriage return inside a string value', () => {
     expect(() => readJsonInputFile(file('cr.json', '{"q":"a\r"}'))).toThrow(/not valid JSON.*carriage return/);
+  });
+
+  it('does not blame the shell for a file without double quotes', () => {
+    const path = file('js.json', '{limit: 10}');
+    expect(() => readJsonInputFile(path)).toThrow(/not valid JSON/);
+    expect(() => readJsonInputFile(path)).not.toThrow(/shell/);
   });
 });

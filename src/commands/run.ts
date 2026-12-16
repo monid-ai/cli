@@ -19,7 +19,7 @@ import { isTerminalRunStatus, type RunDetailResponse } from '../api/types.js';
 
 /**
  * When a shell strips the double quotes from inline JSON (Windows PowerShell
- * 5.1 through the npm cmd shim), `{"q": "a b"}` arrives as `{q: a b}` and is
+ * 5.1, or `monid.cmd` run from PowerShell 7.3+), `{"q": "a b"}` arrives as `{q: a b}` and is
  * split at the space, so cliffy only sees stray arguments. Say why.
  */
 function strippedQuotesHint(error: Error): void {

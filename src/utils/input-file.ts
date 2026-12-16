@@ -35,24 +35,38 @@ function controlCharInString(text: string): { index: number; name: string } | un
 }
 
 /**
- * Explain why `text` is not valid JSON, with the hints that matter on Windows:
- * a shell that stripped the double quotes, or a raw control character such as
- * a carriage return inside a string value.
+ * Explain why `text` is not valid JSON: a raw control character such as a
+ * carriage return inside a string value, otherwise the parser's message.
  */
 export function describeJsonError(text: string, err: unknown): string {
   const ctrl = controlCharInString(text);
   if (ctrl) {
     return `a string value contains a raw ${ctrl.name} at position ${ctrl.index}; remove it or escape it`;
   }
-  const trimmed = text.trim();
-  if (/^[[{]/.test(trimmed) && !trimmed.includes('"') && /[A-Za-z_]/.test(trimmed)) {
-    return (
-      `it has no double quotes (received: ${preview(trimmed)}). Your shell probably removed them: ` +
-      'Windows PowerShell 5.1 strips inner double quotes from arguments. ' +
-      'Pass the JSON from a file instead (-f, --query-file, --path-file), or escape each inner quote as \\"'
-    );
-  }
   return (err as Error).message;
+}
+
+/**
+ * An unquoted word that JSON would need quotes for: not `true`, `false`,
+ * `null` or the exponent of a number such as `1e5`.
+ */
+function hasBareWord(text: string): boolean {
+  return (text.match(/(?<![\w.])[A-Za-z_]\w*/g) ?? []).some((w) => !['true', 'false', 'null'].includes(w));
+}
+
+/**
+ * A command-line value that looks like JSON whose double quotes a shell
+ * removed (Windows PowerShell 5.1 does this). Only for inline flags: a shell
+ * never touches the contents of a file.
+ */
+function strippedQuotesHint(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!/^[[{]/.test(trimmed) || trimmed.includes('"') || !hasBareWord(trimmed)) return undefined;
+  return (
+    `it has no double quotes (received: ${preview(trimmed)}). Your shell probably removed them: ` +
+    'Windows PowerShell 5.1 strips inner double quotes from arguments. ' +
+    'Pass the JSON from a file instead (-f, --query-file, --path-file), or escape each inner quote as \\"'
+  );
 }
 
 function preview(text: string): string {
@@ -68,8 +82,9 @@ export function parseJsonArg(raw: string, flag: string): Record<string, unknown>
   try {
     return JSON.parse(text);
   } catch (err) {
+    const reason = strippedQuotesHint(text) ?? describeJsonError(text, err);
     throw new Error(
-      `Invalid JSON for ${flag}: ${describeJsonError(text, err)}. ` +
+      `Invalid JSON for ${flag}: ${reason}. ` +
         `Expected ${flag} '{"key": "value"}'.`,
     );
   }

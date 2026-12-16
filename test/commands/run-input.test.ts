@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,10 @@ const server = Bun.serve({
   },
 });
 const dir = mkdtempSync(join(tmpdir(), 'monid-run-input-'));
-afterAll(() => server.stop(true));
+afterAll(() => {
+  server.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
 
 function configHome(): string {
   const home = mkdtempSync(join(tmpdir(), 'monid-test-'));
