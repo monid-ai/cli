@@ -32,6 +32,7 @@ import type {
   RunError,
   ProviderResponse,
   RunDetailResponse,
+  RunRateLimit,
   RunsListResponse,
   TagsResponse,
   WhoamiResponse,
@@ -813,6 +814,27 @@ export function saveRun<T extends object>(
   }
 }
 
+/** `41` → "41s", `1680` → "28m", `3720` → "1h 2m". */
+function formatWait(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.ceil(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${h}h ${rest}m` : `${h}h`;
+}
+
+/**
+ * The quota a run left, for the human output: "49 of 50 left, more in 28m".
+ * Undefined when the server sent no remaining count.
+ */
+export function rateLimitText(rl: RunRateLimit | undefined): string | undefined {
+  if (!rl || rl.remaining === undefined) return undefined;
+  const of = rl.limit !== undefined ? ` of ${rl.limit}` : '';
+  const more = rl.reset !== undefined && rl.reset > 0 ? `, more in ${formatWait(rl.reset)}` : '';
+  return `${rl.remaining}${of} left${more}`;
+}
+
 export function formatRunDetail(data: RunDetailResponse): void {
   console.log();
   console.log(chalk.bold('Run Details'));
@@ -839,6 +861,8 @@ export function formatRunDetail(data: RunDetailResponse): void {
   if (data.completedAt) {
     console.log(`  Completed: ${formatDate(data.completedAt)}`);
   }
+  const quota = rateLimitText(data.rateLimit);
+  if (quota) console.log(`  Rate limit: ${quota}`);
 
   const errorText = formatRunError(data.error);
   if (errorText) {

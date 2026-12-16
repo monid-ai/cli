@@ -378,6 +378,17 @@ export interface InspectResponse {
 
 // --- Run ---
 
+/**
+ * The quota a `POST /v1/run` left, from its `RateLimit-*` headers: the
+ * binding (least headroom) limit's size, the calls still allowed now, and
+ * the seconds until more quota. Only the values the server sent are present.
+ */
+export interface RunRateLimit {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+}
+
 export interface RunResponse {
   runId: string;
   provider: string;
@@ -398,6 +409,8 @@ export interface RunResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 export interface RunDetailResponse {
@@ -424,6 +437,8 @@ export interface RunDetailResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 // --- Run Stop ---
