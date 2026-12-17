@@ -32,7 +32,10 @@ export async function pollUntilDone<T>(
       throw new PollTimeoutError(timeoutMs, result);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, timeoutMs - elapsed)));
+    if (Date.now() - startTime >= timeoutMs) {
+      throw new PollTimeoutError(timeoutMs, result);
+    }
     delay = Math.min(delay * 1.5, maxDelay);
   }
 }

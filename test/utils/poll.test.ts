@@ -51,4 +51,14 @@ describe('pollUntilDone', () => {
     expect((err as PollTimeoutError<{ status: string }>).lastResult.status).toBe('RUNNING');
     expect((err as Error).message).toBe('Polling timed out after 0s');
   });
+  it('does not make an extra request after the timeout expires during backoff', async () => {
+    let calls = 0;
+    const fn = async () => { calls++; return { status: 'RUNNING' }; };
+    const err = await pollUntilDone(fn, (r) => r.status === 'COMPLETED', 20)
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(PollTimeoutError);
+    expect((err as PollTimeoutError<{ status: string }>).lastResult.status).toBe('RUNNING');
+    expect(calls).toBe(1);
+  });
+
 });
