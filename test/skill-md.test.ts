@@ -68,3 +68,40 @@ describe('SKILL.md other tool catalogs', () => {
     expect(bootstrap.toLowerCase()).not.toContain('treg');
   });
 });
+
+/** The YAML frontmatter block, without the --- fences. */
+function frontmatter(md: string): string {
+  const match = md.match(/^---\n([\s\S]*?)\n---\n/);
+  if (!match) throw new Error('no frontmatter');
+  return match[1];
+}
+
+describe('bootstrap stub and shipped skill agree on which one to keep', () => {
+  const firstSection = bootstrap.indexOf('\n## ');
+
+  it('redirects agents arriving from older fetch-and-save instructions before any setup step', () => {
+    const redirect = bootstrap.indexOf('**Came here from older Monid instructions?**');
+    expect(redirect).toBeGreaterThan(-1);
+    expect(redirect).toBeLessThan(firstSection);
+    const intro = bootstrap.slice(redirect, firstSection);
+    expect(intro).toContain("Don't save this file over a Monid skill you already have");
+    expect(intro).toContain('`monid skill get -o` writes the full skill');
+    expect(intro).toContain('step 2 puts the full skill back');
+  });
+
+  it('explains up front that the stub is unversioned and the shipped skill differs on purpose', () => {
+    expect(frontmatter(bootstrap)).not.toContain('version:');
+    const intro = bootstrap.slice(0, firstSection);
+    expect(intro).toContain('This setup page has no `metadata.version`');
+    expect(intro).toContain('has a different description');
+    expect(intro).toContain('that file is the skill to keep');
+  });
+
+  it('says in the shipped skill that the monid.ai page is only a setup page, before Setup', () => {
+    const note = skill.indexOf('This is the full Monid skill, written by `monid skill get`.');
+    expect(note).toBeGreaterThan(-1);
+    expect(note).toBeLessThan(skill.indexOf('\n## Setup'));
+    expect(skill).toContain('Never save that page over this file.');
+    expect(frontmatter(skill)).toContain('version: "0.0.0"');
+  });
+});

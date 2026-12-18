@@ -27,6 +27,8 @@ Install it via npm and get the `monid` command.
 
 For the most up-to-date command signatures, run `monid --help` and `monid <command> --help`.
 
+This is the full Monid skill, written by `monid skill get`. Its `metadata.version` is the version of the CLI that wrote it. The page at https://monid.ai/SKILL.md is only a short setup page with no version. Never save that page over this file. To update this skill, follow the Setup steps below.
+
 ---
 
 ## Setup
