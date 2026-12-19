@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /** Drop a leading UTF-8 byte order mark, which JSON.parse rejects. */
 export function stripBom(text: string): string {
@@ -73,16 +73,39 @@ function preview(text: string): string {
   return text.length > 60 ? `${text.slice(0, 57)}...` : text;
 }
 
+/** The file flag that reads the same input as each inline flag. */
+const FILE_FLAG: Record<string, string> = { '-i': '-f', '--query': '--query-file', '--path': '--path-file' };
+
+/** Single-quote a value for a shell command the user can copy (as run.ts does for `runs get`). */
+function shellArg(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The value is not JSON at all, most likely a file path given to the inline
+ * flag (`--query query.json`). Point at the matching file flag.
+ */
+function filePathHint(text: string, flag: string): string | undefined {
+  const trimmed = text.trim();
+  if (/^[[{"]/.test(trimmed)) return undefined;
+  const fileFlag = FILE_FLAG[flag] ?? '-f';
+  return trimmed && existsSync(trimmed)
+    ? `"${trimmed}" is a file, and ${flag} takes the JSON itself. Read the file with ${fileFlag} ${shellArg(trimmed)}`
+    : `${flag} takes a JSON string. To read it from a file, use ${fileFlag} <path>`;
+}
+
 /**
  * Parse an inline JSON flag value (`-i`, `--query`, `--path`). A leading BOM
- * is ignored; errors name the flag and say what is wrong.
+ * is ignored. Errors name the flag and say what is wrong: a file path given
+ * to the inline flag, quotes stripped by the shell, a raw control character,
+ * or the parser's message.
  */
 export function parseJsonArg(raw: string, flag: string): Record<string, unknown> {
   const text = stripBom(raw);
   try {
     return JSON.parse(text);
   } catch (err) {
-    const reason = strippedQuotesHint(text) ?? describeJsonError(text, err);
+    const reason = filePathHint(text, flag) ?? strippedQuotesHint(text) ?? describeJsonError(text, err);
     throw new Error(
       `Invalid JSON for ${flag}: ${reason}. ` +
         `Expected ${flag} '{"key": "value"}'.`,

@@ -61,6 +61,12 @@ describe('parseJsonArg', () => {
     }
   });
 
+  it('points a file path at the matching file flag', () => {
+    const path = file("it's here.json", '{}');
+    expect(() => parseJsonArg(path, '--path')).toThrow(`--path-file '${path.replace(/'/g, "'\\''")}'`);
+    expect(() => parseJsonArg('missing.json', '-i')).toThrow(/-i takes a JSON string.*-f <path>/);
+  });
+
   it('keeps the parser message for other errors', () => {
     expect(() => parseJsonArg('{"a":1', '--path')).toThrow(/Invalid JSON for --path: .+/);
   });

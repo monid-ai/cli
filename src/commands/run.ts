@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { Command, ValidationError } from '@cliffy/command';
 import { MonidAPI } from '../api/client.js';
 import { ConfigManager } from '../config/manager.js';
-import { handleError, MonidError, withRunContext } from '../utils/error.js';
+import { handleError, misplacedInputHint, MonidError, withRunContext } from '../utils/error.js';
 import { parseJsonArg, readJsonInputFile } from '../utils/input-file.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
 import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun } from '../output/format.js';
@@ -220,6 +220,16 @@ export const runCommand = new Command()
             ? (err.lastResult as RunDetailResponse).status
             : createdRun.status;
         err = withRunContext(err, { runId: createdRun.runId, status });
+      }
+      // A 400 that names `queryParams.q` etc. does not say the value was sent
+      // under the wrong flag; say which flag carries that slot.
+      if (err instanceof MonidError && err.statusCode === 400) {
+        const hint = misplacedInputHint(err.message, {
+          body: Boolean(input || inputFile),
+          query: Boolean(queryRaw || queryFile),
+          path: Boolean(pathRaw || pathFile),
+        });
+        if (hint) err.message = `${err.message}\n  ${hint}`;
       }
       handleError(err, json, savedRun ? undefined : save);
     }
