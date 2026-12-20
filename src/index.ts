@@ -1,4 +1,4 @@
-import { Command } from '@cliffy/command';
+import { Command, ValidationError } from '@cliffy/command';
 import { applyNoColor } from './output/no-color.js';
 import { configureNetwork } from './utils/network.js';
 import { VERSION } from './config/constants.js';
@@ -18,6 +18,7 @@ import { generateSessionIdCommand } from './commands/generate-session-id.js';
 import { feedbackCommand } from './commands/feedback.js';
 import { disputeCommand } from './commands/dispute.js';
 import { walletCommand } from './commands/wallet/index.js';
+import { sessionIdProblem, setSessionId } from './utils/agent-session.js';
 
 const noColor = applyNoColor();
 configureNetwork();
@@ -30,6 +31,21 @@ const cli = new Command()
   )
   // cliffy's help generator re-enables color on every call unless told not to.
   .help({ colors: !noColor })
+  // Global so it works before or after any subcommand
+  // (`monid discover -q "..." --session-id <id>`).
+  .globalOption(
+    '--session-id <id:string>',
+    'Agent session ID to tag this call with (see `monid generate_session_id`). ' +
+      'Or set MONID_SESSION_ID once for every command.',
+    {
+      value: (id: string) => {
+        const problem = sessionIdProblem(id);
+        if (problem) throw new ValidationError(`--session-id ${problem}.`);
+        setSessionId(id);
+        return id;
+      },
+    },
+  )
   .action(function () {
     this.showHelp();
   })

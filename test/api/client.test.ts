@@ -141,6 +141,34 @@ describe('MonidAPI request headers', () => {
     await api.whoami();
     expect(sent?.get('X-Monid-Client')).toBe(`cli@${VERSION}`);
   });
+
+  it('sends X-Monid-Agent-Session-Id when a session ID is set', async () => {
+    let sent: Headers | undefined;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent = new Headers(init?.headers);
+      return new Response('{"count":0,"results":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+
+    await new MonidAPI({ apiKey: 'k', sessionId: 'l4FIOxqM' }).discover('twitter posts');
+    expect(sent?.get('X-Monid-Agent-Session-Id')).toBe('l4FIOxqM');
+  });
+
+  it('omits X-Monid-Agent-Session-Id without a session ID', async () => {
+    const saved = process.env.MONID_SESSION_ID;
+    delete process.env.MONID_SESSION_ID;
+    let sent: Headers | undefined;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent = new Headers(init?.headers);
+      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+
+    try {
+      await new MonidAPI({ apiKey: 'k' }).whoami();
+    } finally {
+      if (saved !== undefined) process.env.MONID_SESSION_ID = saved;
+    }
+    expect(sent?.has('X-Monid-Agent-Session-Id')).toBe(false);
+  });
 });
 
 describe('MonidAPI sendFeedback', () => {
