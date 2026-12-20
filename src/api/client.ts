@@ -1,6 +1,7 @@
 import { API_BASE_URL, VERSION } from '../config/constants.js';
 import { MonidError, type RateLimitDetails } from '../utils/error.js';
 import { canApplyProxyInProcess, hasProxyEnv } from '../utils/network.js';
+import { getSessionId, SESSION_ID_HEADER } from '../utils/agent-session.js';
 import type {
   BalanceResponse,
   DiscoverResponse,
@@ -65,15 +66,19 @@ export class MonidAPI {
   private apiKey: string;
   private maxAttempts: number;
   private retryDelayMs: number;
+  private sessionId: string | undefined;
 
   constructor(config: {
     baseUrl?: string;
     apiKey: string;
     maxAttempts?: number;
     retryDelayMs?: number;
+    /** Agent session ID; defaults to `--session-id` / `MONID_SESSION_ID`. */
+    sessionId?: string;
   }) {
     this.baseUrl = (config.baseUrl ?? API_BASE_URL).replace(/\/+$/, '');
     this.apiKey = config.apiKey;
+    this.sessionId = config.sessionId ?? getSessionId();
     this.maxAttempts = Math.max(1, config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
     this.retryDelayMs = config.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   }
@@ -135,6 +140,7 @@ export class MonidAPI {
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
       'Content-Type': 'application/json',
       'X-Monid-Client': `cli@${VERSION}`,
+      ...(this.sessionId ? { [SESSION_ID_HEADER]: this.sessionId } : {}),
     };
 
     const { res, raw } = await this.fetchWithRecovery(
