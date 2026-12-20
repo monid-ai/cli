@@ -70,9 +70,15 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
     // A seated OFFER (free tier / promotion) says so before its
     // description, and its limits go on the next line — the web search
     // card's own chip + limits.
+    //
+    // The description WRAPS inside its column instead of being cut to the
+    // column width: what an endpoint returns is usually in the second half
+    // of the sentence, and a cut there forced one `inspect` per row just to
+    // tell candidates apart. Only a runaway description is capped (at a word
+    // boundary) so one row cannot flood the table.
     const description = truncate(
       r.label ? `[${r.label}] ${r.description}` : r.description,
-      DESCRIPTION_WIDTH,
+      DESCRIPTION_MAX_CHARS,
     );
     rows.push([
       r.provider,
@@ -98,14 +104,21 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
 
   // The Description column WRAPS (never truncates) so an offer's limits
   // stay whole: "may answer 429" or "Through 2026-11-30" is what decides
-  // whether it fits the task. Descriptions are already cut to this width.
+  // whether it fits the task. Descriptions wrap the same way.
   renderTable(headers, rows, { columns: { 3: { maxWidth: DESCRIPTION_WIDTH } } });
 
   formatHints(withoutAlternativesHint(data.hints ?? data.usage));
 }
 
-/** Width of discover's Description column. */
-const DESCRIPTION_WIDTH = 50;
+/** Width of discover's Description column (cells wrap at this width). */
+const DESCRIPTION_WIDTH = 60;
+
+/**
+ * Longest description discover prints before cutting it (at a word
+ * boundary). Generous on purpose: a few wrapped lines are cheaper than an
+ * `inspect` call per row; `inspect` / `--json` always have the full text.
+ */
+const DESCRIPTION_MAX_CHARS = 280;
 
 /**
  * The API's top-level `results[].alternatives` hint points old CLIs at the
@@ -1515,7 +1528,11 @@ export function formatPriceCompact(p: Price): string {
 
 function truncate(str: string, maxLen: number): string {
   if (str.length <= maxLen) return str;
-  return str.slice(0, maxLen - 3) + '...';
+  const cut = str.slice(0, maxLen - 3);
+  // Prefer a word boundary so the wrapped column never ends mid-word.
+  const space = cut.lastIndexOf(' ');
+  const head = space > maxLen / 2 ? cut.slice(0, space) : cut;
+  return head.trimEnd() + '...';
 }
 
 /**
