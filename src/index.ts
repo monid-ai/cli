@@ -1,4 +1,6 @@
 import { Command } from '@cliffy/command';
+import { applyNoColor } from './output/no-color.js';
+import { configureNetwork } from './utils/network.js';
 import { VERSION } from './config/constants.js';
 import { balanceCommand } from './commands/balance.js';
 import { topupCommand } from './commands/topup.js';
@@ -17,12 +19,17 @@ import { feedbackCommand } from './commands/feedback.js';
 import { disputeCommand } from './commands/dispute.js';
 import { walletCommand } from './commands/wallet/index.js';
 
+const noColor = applyNoColor();
+configureNetwork();
+
 const cli = new Command()
   .name('monid')
   .version(VERSION)
   .description(
     'Monid CLI — discover, inspect, and run data endpoints across the web.',
   )
+  // cliffy's help generator re-enables color on every call unless told not to.
+  .help({ colors: !noColor })
   .action(function () {
     this.showHelp();
   })
