@@ -5,7 +5,7 @@ import { ConfigManager } from '../config/manager.js';
 import { handleError, MonidError, withRunContext } from '../utils/error.js';
 import { readJsonInputFile } from '../utils/input-file.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
-import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun, pendingRunEnvelope, printPendingRun } from '../output/format.js';
+import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun, rateLimitText, pendingRunEnvelope, printPendingRun } from '../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -15,7 +15,8 @@ import {
 } from '../output/spinner.js';
 import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
-import { isTerminalRunStatus, type RunDetailResponse } from '../api/types.js';
+import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
+import { endpointOption, filePathOption } from '../utils/msys.js';
 
 export const runCommand = new Command()
   .name('run')
@@ -25,14 +26,15 @@ export const runCommand = new Command()
   })
   .option('-e, --endpoint <endpoint:string>', 'Endpoint name.', {
     required: true,
+    value: endpointOption,
   })
   .option('-i, --input <input:string>', 'Body input JSON string.')
-  .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.')
+  .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.', { value: filePathOption })
   .option('--query <query:string>', 'Query parameters JSON string.')
   .option('--path <path:string>', 'Path parameters JSON string.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
-  .option('-o, --output <file:string>', 'Write the result body to a file.')
-  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
@@ -98,6 +100,13 @@ export const runCommand = new Command()
 
       // Fire the run
       const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams);
+      const runAnsweredAt = Date.now();
+      // The run call's quota, `reset` counted from the moment it is printed:
+      // a --json -o download can take a while after the run answered.
+      const quotaNow = <D extends object>(doc: D): D =>
+        runRes.rateLimit && 'rateLimit' in doc
+          ? { ...doc, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) }
+          : doc;
       createdRun = { runId: runRes.runId, status: runRes.status };
 
       // Check if the run completed synchronously
@@ -108,7 +117,7 @@ export const runCommand = new Command()
         const updateInfo = await config.getUpdateInfo();
         if (json) {
           const doc = save ? saveRun(runRes, save, true) : runRes;
-          const saved = output ? await writeRunOutputJson(doc, output) : doc;
+          const saved = quotaNow(output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc);
           const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
           console.log(JSON.stringify(out, null, 2));
         } else {
@@ -123,13 +132,15 @@ export const runCommand = new Command()
             const statusColor = httpStatus >= 400 ? chalk.red : httpStatus >= 200 && httpStatus < 300 ? chalk.green : chalk.yellow;
             console.log(`Response: ${statusColor(String(httpStatus))}`);
           }
+          const quota = rateLimitText(runRes.rateLimit);
+          if (quota) console.log(`Rate limit: ${quota}`);
           formatHints(runRes.hints ?? runRes.usage);
           if (updateInfo) printUpdateNotice(updateInfo);
         }
         if (save && !json) saveRun(runRes, save);
         savedRun = true;
         if (output && !json) {
-          await writeRunOutput(runRes, output);
+          await writeRunOutput(runRes, output, false, save ? [save] : []);
           if (!resolveOutput(runRes)) {
             const runIdArg = `'${runRes.runId.replace(/'/g, "'\\''")}'`;
             const outputArg = `'${output.replace(/'/g, "'\\''")}'`;
@@ -143,6 +154,8 @@ export const runCommand = new Command()
       let result: RunDetailResponse;
       // Set when --wait ran out of time with the run still going.
       let waitedSec: number | undefined;
+      // Whether `result.rateLimit` is the run call's (re-dated on --json print).
+      let quotaFromRunCall = isTerminal;
 
       if (isTerminal) {
         // Already complete - treat runRes as the full detail response
@@ -173,6 +186,13 @@ export const runCommand = new Command()
           result = err.lastResult as RunDetailResponse;
           waitedSec = Math.round(timeoutMs / 1000);
         }
+        // The poll's answer carries no quota; keep what the run call left,
+        // with `reset` still counted from now rather than from the run call.
+        // A pending run keeps it too: that is when a batch most needs to pace.
+        if (runRes.rateLimit && result.rateLimit === undefined) {
+          result = { ...result, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) };
+          quotaFromRunCall = true;
+        }
       }
 
       const updateInfo = await config.getUpdateInfo();
@@ -200,7 +220,8 @@ export const runCommand = new Command()
 
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
-        const saved = output ? await writeRunOutputJson(doc, output) : doc;
+        const written = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+        const saved = quotaFromRunCall ? quotaNow(written) : written;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -219,13 +240,13 @@ export const runCommand = new Command()
         } else {
           failSpinner(`Run failed: ${result.runId}`);
         }
-        formatRunDetail(result);
+        formatRunDetail(result, { outputFile: output });
       }
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
       if (save && !json) saveRun(result, save);
       savedRun = true;
-      if (output && !json) await writeRunOutput(result, output);
+      if (output && !json) await writeRunOutput(result, output, false, save ? [save] : []);
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
 
@@ -249,3 +270,12 @@ export const runCommand = new Command()
       handleError(err, json, savedRun ? undefined : save);
     }
   });
+
+/**
+ * A run call's quota, `elapsedMs` later: `reset` is seconds from now, so the
+ * time spent waiting comes off it (never below 0, the quota is back by then).
+ */
+export function carryRateLimit(rl: RunRateLimit, elapsedMs: number): RunRateLimit {
+  if (rl.reset === undefined) return rl;
+  return { ...rl, reset: Math.max(0, rl.reset - Math.floor(elapsedMs / 1000)) };
+}

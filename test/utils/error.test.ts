@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { handleError, MonidError, withRunContext } from '../../src/utils/error.js';
 import { PollTimeoutError } from '../../src/utils/poll.js';
 
@@ -88,12 +91,107 @@ describe('handleError', () => {
   it('names what was rate limited and how long to wait', () => {
     handleError(new MonidError('RATE_LIMITED', 'Rate limited. Retry after 37s.', 429, { retryAfterSec: 37, limitedOn: 'tinyfish /search' }), true);
     const out = JSON.parse(logSpy.mock.calls[0][0] as string);
-    expect(out.error).toEqual({ code: 'RATE_LIMITED', message: 'Rate limited on tinyfish /search. Retry after 37s.' });
+    expect(out.error).toEqual({
+      code: 'RATE_LIMITED',
+      message: 'Rate limited on tinyfish /search. Retry after 37s.',
+      retryAfterSeconds: 37,
+      rateLimit: { on: 'tinyfish /search' },
+    });
+  });
+
+  it('keeps Retry-After, the limit headers and the run id in --json', () => {
+    handleError(
+      new MonidError('RATE_LIMITED', 'HTTP 429', 429, {
+        runId: 'run_live',
+        status: 'RUNNING',
+        retryAfterSec: 12,
+        limitedOn: 'GET /v1/runs/run_live',
+        rateLimit: { limit: 60, remaining: 0, reset: 12 },
+      }),
+      true,
+    );
+    const out = JSON.parse(logSpy.mock.calls[0][0] as string);
+    expect(out.error.runId).toBe('run_live');
+    expect(out.error.retryAfterSeconds).toBe(12);
+    expect(out.error.rateLimit).toEqual({ on: 'GET /v1/runs/run_live', limit: 60, remaining: 0, reset: 12 });
+    expect(out.error.limitedOn).toBeUndefined();
+  });
+
+  it('keeps retryAfterSeconds but no rateLimit on other errors (503 while provisioning)', () => {
+    handleError(new MonidError('SERVICE_UNAVAILABLE', 'Workspace is provisioning', 503, { retryAfterSec: 2, limitedOn: 'discover' }), true);
+    const out = JSON.parse(logSpy.mock.calls[0][0] as string);
+    expect(out.error.retryAfterSeconds).toBe(2);
+    expect(out.error.rateLimit).toBeUndefined();
   });
 
   it('falls back to the old rate-limit text without a label or Retry-After', () => {
     handleError(new MonidError('RATE_LIMITED', 'HTTP 429', 429), true);
     const out = JSON.parse(logSpy.mock.calls[0][0] as string);
     expect(out.error.message).toBe('Rate limited. Please try again later.');
+    expect(out.error.retryAfterSeconds).toBeUndefined();
+    expect(out.error.rateLimit).toBeUndefined();
+  });
+
+  it("shows the 'monid keys add' tip when the API says UNAUTHENTICATED", () => {
+    handleError(new MonidError('UNAUTHENTICATED', 'Invalid API key', 401));
+    const text = errSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain("monid keys add");
+  });
+
+  it('prints the error hints under the message (text) and in --json', () => {
+    const err = new MonidError('NOT_FOUND', "Endpoint '/serch' not found for provider 'tinyfish'", 404, {
+      hints: { 'find the right endpoint': "monid discover -q 'tinyfish /serch'" },
+    });
+    handleError(err);
+    const text = errSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+    expect(text).toContain('Hints');
+    expect(text).toContain("monid discover -q 'tinyfish /serch'");
+
+    handleError(err, true);
+    const out = JSON.parse(logSpy.mock.calls[0][0] as string);
+    expect(out.error.hints).toEqual({
+      'find the right endpoint': "monid discover -q 'tinyfish /serch'",
+    });
+  });
+
+  it('a 402 names ONE top-up action: the API hint, once', () => {
+    const withHint = new MonidError('WALLET_INSUFFICIENT_FUNDS', 'Not enough wallet balance.', 402, {
+      hints: { 'top up the wallet': 'To top up, run monid topup -a <amount>.' },
+    });
+    handleError(withHint);
+    const text = errSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+    expect(text.match(/monid topup/g)?.length).toBe(1);
+    expect(text).not.toContain('app.monid.ai/wallet');
+  });
+
+  it('--save writes the error hints into the saved { error } file too', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'monid-save-'));
+    const path = join(dir, 'run.json');
+    try {
+      const hints = { 'find the right endpoint': "monid discover -q 'tinyfish /serch'" };
+      handleError(new MonidError('NOT_FOUND', 'Endpoint not found', 404, { hints }), false, path);
+      expect(JSON.parse(readFileSync(path, 'utf-8')).error.hints).toEqual(hints);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+import { friendlyMessage } from '../../src/utils/error.js';
+
+describe('friendlyMessage for a 403', () => {
+  it('names where to get a key that has the missing scope', () => {
+    const err = new MonidError('INSUFFICIENT_SCOPE', 'This credential lacks the "usage:read" scope', 403);
+    const msg = friendlyMessage(err);
+    expect(msg).toContain('lacks the "usage:read" scope');
+    expect(msg).toContain('/access/api-keys');
+    expect(msg).toContain('monid keys add');
+    // keys add activates only the first stored key, so name the switch too.
+    expect(msg).toContain('monid keys activate -l <label>');
+  });
+
+  it('leaves other 403s as they were', () => {
+    const err = new MonidError('FORBIDDEN', 'Workspace suspended', 403);
+    expect(friendlyMessage(err)).toBe('Access denied: Workspace suspended');
   });
 });

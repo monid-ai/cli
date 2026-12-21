@@ -125,7 +125,9 @@ export interface RunError {
 
 export interface ProviderResponse {
   httpStatus: number;
+  /** Not sent by the API today (its wire schema strips it; the body is the top-level `output`). Tolerated. */
   data?: Record<string, unknown>;
+  /** The provider's error body on a 4xx/5xx; the run's `output` is then `null`. */
   error?: Record<string, unknown>;
 }
 
@@ -376,6 +378,17 @@ export interface InspectResponse {
 
 // --- Run ---
 
+/**
+ * The quota a `POST /v1/run` left, from its `RateLimit-*` headers: the
+ * binding (least headroom) limit's size, the calls still allowed now, and
+ * the seconds until more quota. Only the values the server sent are present.
+ */
+export interface RunRateLimit {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+}
+
 export interface RunResponse {
   runId: string;
   provider: string;
@@ -384,12 +397,20 @@ export interface RunResponse {
   price: Price;
   cost?: Cost | null;
   createdAt: string;
+  /**
+   * The provider's body on a synchronous COMPLETED / TIMED_OUT run; `null`
+   * when there is none (e.g. a provider error, whose body is in
+   * `providerResponse.error`). Absent on BLOCKED and still-running runs.
+   */
+  output?: Record<string, unknown> | null;
   providerResponse?: ProviderResponse;
   /** Control snapshots that blocked the run (present when status is BLOCKED). */
   controls?: RunControl[];
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 export interface RunDetailResponse {
@@ -400,7 +421,8 @@ export interface RunDetailResponse {
   endpoint: string;
   status: RunStatus;
   input?: EndpointInput;
-  output?: Record<string, unknown>;
+  /** The provider's body; `null` when there is none (see `RunResponse.output`). */
+  output?: Record<string, unknown> | null;
   error?: RunError | string;
   /** Whether the run can currently be stopped via `monid runs stop`. Present on run detail. */
   stoppable?: boolean;
@@ -415,6 +437,8 @@ export interface RunDetailResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 // --- Run Stop ---
@@ -498,6 +522,8 @@ export interface RedeemedPromoCode {
 export interface PromoCodesListResponse {
   items: RedeemedPromoCode[];
   cursor?: string;
+  /** Added by the CLI (not the API) when no signup credit is listed. */
+  notes?: string[];
 }
 
 export interface RedeemPromoCodeResponse {
@@ -708,8 +734,10 @@ export interface ApiErrorResponse {
   message?: string;
   /** Documented machine code from the ApiErrorCode registry (e.g. `WALLET_INSUFFICIENT_FUNDS`). */
   errorCode?: string;
-  /** Funding hints on a 402 `WALLET_INSUFFICIENT_FUNDS`. */
+  /** @deprecated Funding links on a 402 `WALLET_INSUFFICIENT_FUNDS`; `hints["top up the wallet"]` replaces them. */
   topup?: TopupHints;
+  /** Next steps for this error, already rendered for the CLI (`monid …`). */
+  hints?: Record<string, unknown>;
 }
 
 // --- Top-up ---
@@ -735,4 +763,34 @@ export interface TopupSessionResponse {
   sessionId: string;
   /** Hosted checkout page — open it to pay. */
   url: string;
+}
+
+// --- Usage (GET /v1/usage) ---
+
+export interface UsageProvider {
+  provider: string;
+  providerName?: string;
+  runs: number;
+  cost: number;
+}
+
+export interface UsageEndpoint extends UsageProvider {
+  endpoint: string;
+}
+
+/**
+ * `GET /v1/usage`: amounts in dollars. Only the fields the CLI renders;
+ * the response also carries `grain`, `buckets` and `series` (which `-j` prints as sent).
+ */
+export interface UsageResponse {
+  range: string;
+  from: string;
+  to: string;
+  currency: string;
+  top?: string;
+  totals: { runs: number; cost: number };
+  providerCount: number;
+  endpointCount: number;
+  providers: UsageProvider[];
+  endpoints: UsageEndpoint[];
 }

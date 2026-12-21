@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { Readable } from 'node:stream';
+import { basename, extname, join, dirname, resolve } from 'node:path';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import chalk from 'chalk';
@@ -29,12 +30,16 @@ import type {
   ResourceWithExternal,
   RunControl,
   RunError,
+  ProviderResponse,
   RunDetailResponse,
+  RunRateLimit,
   RunsListResponse,
   TagsResponse,
   WhoamiResponse,
   PromoCodesListResponse,
   RedeemPromoCodeResponse,
+  UsageProvider,
+  UsageResponse,
 } from '../api/types.js';
 import { resourceStateBadge } from './colors.js';
 import type { CredentialKey } from '../config/types.js';
@@ -68,9 +73,15 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
     // A seated OFFER (free tier / promotion) says so before its
     // description, and its limits go on the next line — the web search
     // card's own chip + limits.
+    //
+    // The description WRAPS inside its column instead of being cut to the
+    // column width: what an endpoint returns is usually in the second half
+    // of the sentence, and a cut there forced one `inspect` per row just to
+    // tell candidates apart. Only a runaway description is capped (at a word
+    // boundary) so one row cannot flood the table.
     const description = truncate(
       r.label ? `[${r.label}] ${r.description}` : r.description,
-      DESCRIPTION_WIDTH,
+      DESCRIPTION_MAX_CHARS,
     );
     rows.push([
       r.provider,
@@ -96,14 +107,21 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
 
   // The Description column WRAPS (never truncates) so an offer's limits
   // stay whole: "may answer 429" or "Through 2026-11-30" is what decides
-  // whether it fits the task. Descriptions are already cut to this width.
+  // whether it fits the task. Descriptions wrap the same way.
   renderTable(headers, rows, { columns: { 3: { maxWidth: DESCRIPTION_WIDTH } } });
 
   formatHints(withoutAlternativesHint(data.hints ?? data.usage));
 }
 
-/** Width of discover's Description column. */
-const DESCRIPTION_WIDTH = 50;
+/** Width of discover's Description column (cells wrap at this width). */
+const DESCRIPTION_WIDTH = 60;
+
+/**
+ * Longest description discover prints before cutting it (at a word
+ * boundary). Generous on purpose: a few wrapped lines are cheaper than an
+ * `inspect` call per row; `inspect` / `--json` always have the full text.
+ */
+const DESCRIPTION_MAX_CHARS = 280;
 
 /**
  * The API's top-level `results[].alternatives` hint points old CLIs at the
@@ -413,11 +431,29 @@ function trimZero(n: number): string {
 
 // --- Run Detail ---
 
-/** Prefer provider data, then its error body, then stored run output. */
+/** Where a run's body lives on the response. */
+export type OutputField = 'data' | 'error' | 'output';
+
+/**
+ * The run's body and the field it came from: provider data, then its error
+ * body, then stored run output. The ONE place this priority lives; the file
+ * `-o` writes and what `--json` trims from stdout both follow it.
+ */
+export function resolveOutputSource(
+  data: Pick<RunDetailResponse, 'providerResponse' | 'output'>,
+): { field: OutputField; body: Record<string, unknown> } | undefined {
+  const pr = data.providerResponse;
+  if (pr?.data != null) return { field: 'data', body: pr.data };
+  if (pr?.error != null) return { field: 'error', body: pr.error };
+  if (data.output != null) return { field: 'output', body: data.output };
+  return undefined;
+}
+
+/** The run's body (see `resolveOutputSource`), or undefined when there is none. */
 export function resolveOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output'>,
 ): Record<string, unknown> | undefined {
-  return data.providerResponse?.data ?? data.providerResponse?.error ?? data.output;
+  return resolveOutputSource(data)?.body;
 }
 
 /** A value the service would accept as an ISO timestamp. */
@@ -457,13 +493,188 @@ export function findOverflowLink(output: Record<string, unknown> | undefined): s
   if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined;
   const values = Object.values(output);
   if (values.length !== 1) return undefined;
-  const value = values[0];
+  return fileEnvelope(values[0])?.link;
+}
+
+/**
+ * A value that is exactly the API's file envelope on our file store
+ * (`{ download_link, content_type, link_expires_at, file_expires_at? }`,
+ * monid-services `zArtifactOutputLive`), else undefined. The expired form
+ * (`{ expired: true, … }`) has no link and is not one.
+ */
+function fileEnvelope(value: unknown): { link: string; contentType: string } | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const env = value as Record<string, unknown>;
   if (!Object.keys(env).every((k) => OVERFLOW_KEYS.includes(k))) return undefined;
   if (typeof env.content_type !== 'string' || !isDate(env.link_expires_at)) return undefined;
   if (env.file_expires_at !== undefined && !isDate(env.file_expires_at)) return undefined;
-  return typeof env.download_link === 'string' && isSfsLink(env.download_link) ? env.download_link : undefined;
+  if (typeof env.download_link !== 'string' || !isSfsLink(env.download_link)) return undefined;
+  return { link: env.download_link, contentType: env.content_type };
+}
+
+/**
+ * The files a run produced (speech, an image, a parsed page): output fields
+ * holding a file envelope, next to other fields. Not the overflow case, where
+ * the envelope IS the whole body and `-o` downloads it into the file itself.
+ *
+ * Exported for tests.
+ */
+export function findOutputFiles(output: Record<string, unknown>): { key: string; link: string; contentType: string }[] {
+  if (findOverflowLink(output)) return [];
+  return Object.entries(output).flatMap(([key, value]) => {
+    const env = fileEnvelope(value);
+    return env ? [{ key, ...env }] : [];
+  });
+}
+
+/**
+ * When the output is only the overflow download link, the line telling the
+ * user the body was not returned inline and how to save it, else undefined.
+ *
+ * Exported for tests.
+ */
+export function overflowNotice(runId: string, output: Record<string, unknown> | undefined): string | undefined {
+  if (!findOverflowLink(output)) return undefined;
+  const env = Object.values(output!)[0] as Record<string, unknown>;
+  const expires = typeof env.link_expires_at === 'string' ? ` (link expires ${env.link_expires_at})` : '';
+  const id = /^[A-Za-z0-9_-]+$/.test(runId) ? runId : `'${runId.replace(/'/g, "'\\''")}'`;
+  return (
+    `The response was too large to return inline: Output holds a download link to the body${expires}, ` +
+    `not the result itself. Save the body with: monid runs get -r ${id} -o out.json`
+  );
+}
+
+/** Common types the API's files use; anything else is saved as `.bin`. */
+const EXTENSIONS: Record<string, string> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'opus',
+  'audio/flac': 'flac',
+  'audio/aac': 'aac',
+  'audio/mp4': 'm4a',
+  'audio/webm': 'webm',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'model/gltf-binary': 'glb',
+  'model/gltf+json': 'gltf',
+  'text/markdown': 'md',
+  'text/plain': 'txt',
+  'text/html': 'html',
+  'text/csv': 'csv',
+  'application/json': 'json',
+  'application/pdf': 'pdf',
+  'application/zip': 'zip',
+};
+
+/**
+ * Where `-o out.json` saves the output field `audio` of type `audio/mpeg`:
+ * `out.audio.mp3`, next to the body. Only letters, digits, `_` and `-` of
+ * the field name are kept, so a name can't climb out of the directory.
+ *
+ * Exported for tests.
+ */
+export function outputFilePath(path: string, key: string, contentType: string): string {
+  const base = basename(path, extname(path)) || 'output';
+  const name = key.replace(/[^A-Za-z0-9_-]/g, '_') || 'file';
+  const mime = contentType.split(';')[0]!.trim().toLowerCase();
+  // Own keys only: `constructor` or `__proto__` must not resolve to Object's members.
+  const ext = Object.hasOwn(EXTENSIONS, mime) ? EXTENSIONS[mime]! : 'bin';
+  return join(dirname(path), `${base}.${name}.${ext}`);
+}
+
+/** Files above this are not downloaded: the link stays in the body. */
+export const MAX_OUTPUT_FILE_BYTES = 100 * 1024 * 1024;
+
+/** A download stopped at the size cap. */
+class TooLargeError extends Error {}
+
+function formatSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : `${Math.ceil(bytes / 1024)} KB`;
+}
+
+/**
+ * Download `link` to `dest` via a unique temp file and a rename, so a reader
+ * never sees half a file. With `maxBytes`, refuses a larger file (by
+ * `Content-Length`, or by counting when the server sends none).
+ */
+async function downloadTo(link: string, dest: string, maxBytes?: number): Promise<void> {
+  // Plain fetch, not the API client: the link is its own credential and
+  // the API key must not leave the API host.
+  const res = await fetch(link, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  const declared = Number(res.headers.get('content-length'));
+  if (maxBytes !== undefined && Number.isFinite(declared) && declared > maxBytes) {
+    await res.body.cancel().catch(() => {});
+    throw new TooLargeError(`${formatSize(declared)}, over the ${formatSize(maxBytes)} limit`);
+  }
+  let seen = 0;
+  const cap = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      seen += chunk.length;
+      if (maxBytes !== undefined && seen > maxBytes) {
+        done(new TooLargeError(`over the ${formatSize(maxBytes)} limit`));
+      } else done(null, chunk);
+    },
+  });
+  const part = uniquePartPath(dest);
+  try {
+    await pipeline(Readable.fromWeb(res.body as NodeReadableStream), cap, createWriteStream(part));
+    renameSync(part, dest);
+  } catch (err) {
+    rmSync(part, { force: true });
+    throw err;
+  }
+}
+
+/** What `-o` did with each file in the output, by output field. */
+export interface OutputFilesResult {
+  /** Field → the local file it was saved to. */
+  saved: Record<string, string>;
+  /** Field → why it was not saved; its link stays in the body. */
+  skipped: Record<string, string>;
+}
+
+/**
+ * Save each file in the output next to `path` (see `findOutputFiles`), so
+ * an agent has it before its link expires. Best effort: a file that is too
+ * large or fails to download is reported in `skipped` and keeps its link in
+ * the body; it never fails the command. Never writes over `path` or any of
+ * `keep` (the `--save` file).
+ */
+async function saveOutputFiles(
+  output: Record<string, unknown>,
+  path: string,
+  keep: string[],
+): Promise<OutputFilesResult | undefined> {
+  const files = findOutputFiles(output);
+  if (files.length === 0) return undefined;
+  // Null prototype: an output field named `__proto__` must still be recorded.
+  const result: OutputFilesResult = { saved: Object.create(null), skipped: Object.create(null) };
+  // Compared without case: on macOS and Windows `Image.png` and `image.png`
+  // are one file. Two field names can also clean to one (`a.b`, `a_b`).
+  const id = (p: string) => resolve(p).toLowerCase();
+  const used = new Set([path, ...keep].map(id));
+  for (const { key, link, contentType } of files) {
+    const first = outputFilePath(path, key, contentType);
+    let dest = first;
+    for (let i = 2; used.has(id(dest)); i++) dest = first.replace(/(\.[^.]+)$/, `-${i}$1`);
+    used.add(id(dest));
+    try {
+      await downloadTo(link, dest, MAX_OUTPUT_FILE_BYTES);
+      result.saved[key] = dest;
+    } catch (err) {
+      result.skipped[key] = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return result;
 }
 
 /** The body could not be downloaded; the file holds its download link instead. */
@@ -481,23 +692,24 @@ function uniquePartPath(path: string): string {
   return `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
 }
 
-/** Write the output to `path`: the body itself, downloaded when it overflowed. */
-async function saveRunOutput(output: Record<string, unknown>, path: string): Promise<void> {
+/**
+ * Write the output to `path`: the body itself, downloaded when it overflowed.
+ * Files inside the body are saved next to it (`saveOutputFiles`).
+ */
+async function saveRunOutput(
+  output: Record<string, unknown>,
+  path: string,
+  keep: string[],
+): Promise<OutputFilesResult | undefined> {
   const link = findOverflowLink(output);
   if (!link) {
     writeFileSync(path, JSON.stringify(output, null, 2));
-    return;
+    return saveOutputFiles(output, path, keep);
   }
-  const part = uniquePartPath(path);
   try {
-    // Plain fetch, not the API client: the link is its own credential and
-    // the API key must not leave the API host.
-    const res = await fetch(link, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    await pipeline(Readable.fromWeb(res.body as NodeReadableStream), createWriteStream(part));
-    renameSync(part, path);
+    await downloadTo(link, path);
+    return undefined;
   } catch (err) {
-    rmSync(part, { force: true });
     // Keep the link so nothing is lost; `monid runs get` mints a fresh one.
     writeFileSync(path, JSON.stringify(output, null, 2));
     const reason = err instanceof Error ? err.message : String(err);
@@ -512,44 +724,94 @@ async function saveRunOutput(output: Record<string, unknown>, path: string): Pro
  * JSON mode. A failed download prints a warning and exits 1 in human mode; in
  * JSON mode it throws for `writeRunOutputJson` to report.
  */
+/** Print a body `-o` could not save; a provider error body was already shown. */
+function printUnsavedBody(data: Pick<RunDetailResponse, 'providerResponse' | 'output'>): void {
+  const source = resolveOutputSource(data);
+  if (!source || source.field === 'error') return;
+  console.log();
+  console.log(chalk.bold('Output'));
+  console.log(JSON.stringify(source.body, null, 2));
+}
+
 export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
   json?: boolean,
-): Promise<void> {
+  /** Files the run's files must not be saved over (the `--save` file). */
+  keep: string[] = [],
+): Promise<OutputFilesResult | undefined> {
   const output = resolveOutput(data);
   if (!output) {
     if (!json) {
       console.log(chalk.dim(`No output to write to ${path} (status: ${data.status}).`));
     }
-    return;
+    return undefined;
   }
+  let files: OutputFilesResult | undefined;
   try {
-    await saveRunOutput(output, path);
+    files = await saveRunOutput(output, path, keep);
   } catch (err) {
-    if (json || !(err instanceof OutputDownloadError)) throw err;
+    if (json) throw err;
+    // The human view left this body out because `-o` was to hold it
+    // (`formatRunDetail`); the write failed, so print it rather than lose it.
+    printUnsavedBody(data);
+    if (!(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
-    return;
+    return undefined;
   }
-  if (!json) console.log(`Output written to ${path}`);
+  if (!json) {
+    console.log(`Output written to ${path}`);
+    for (const [key, file] of Object.entries(files?.saved ?? {})) console.log(`Saved ${key} to ${file}`);
+    for (const [key, reason] of Object.entries(files?.skipped ?? {})) {
+      console.log(chalk.yellow(`Didn't save ${key} (${reason}); ${path} keeps its download link.`));
+    }
+  }
+  return files;
 }
 
 /**
  * JSON-mode write: on failure, report the error on the response instead of
  * throwing, so stdout stays one JSON document that still carries the run ID.
+ *
+ * On success `outputFile` names where the body was saved, and a successful
+ * body (it can be many megabytes) is left out of the returned document;
+ * everything else on the run (ID, status, cost, HTTP status) stays. A
+ * provider error body is kept: it is small, and it is what an agent reads to
+ * decide what to do next. When there was no output to save, the response is
+ * returned unchanged.
  */
 export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>>(
   data: T,
   path: string,
-): Promise<T | (T & { outputError: { path: string; message: string } })> {
+  keep: string[] = [],
+): Promise<T | SavedRunJson<T> | (T & { outputError: { path: string; message: string } })> {
+  let files: OutputFilesResult | undefined;
   try {
-    await writeRunOutput(data, path, true);
-    return data;
+    files = await writeRunOutput(data, path, true, keep);
   } catch (err) {
     process.exitCode = 1;
     const message = err instanceof Error ? err.message : String(err);
     return { ...data, outputError: { path, message } };
+  }
+  const source = resolveOutputSource(data);
+  if (!source) return data;
+
+  const extra = {
+    outputFile: path,
+    ...(files && Object.keys(files.saved).length > 0 ? { outputFiles: files.saved } : {}),
+    ...(files && Object.keys(files.skipped).length > 0 ? { outputFilesSkipped: files.skipped } : {}),
+  };
+  const { output, providerResponse, ...rest } = data;
+  switch (source.field) {
+    case 'output':
+      return { ...rest, providerResponse, ...extra };
+    case 'error':
+      return { ...rest, output, providerResponse, ...extra };
+    case 'data': {
+      const { data: _saved, ...pr } = providerResponse as ProviderResponse;
+      return { ...rest, output, providerResponse: pr, ...extra };
+    }
   }
 }
 
@@ -591,6 +853,22 @@ export function printPendingRun(
 }
 
 /**
+ * The `--json` document after `-o` saved the body: `outputFile` is set, and
+ * the saved success body (`output`, or the legacy `providerResponse.data`)
+ * may be absent. A provider error body stays.
+ */
+export type SavedRunJson<T extends Pick<RunDetailResponse, 'providerResponse' | 'output'>> =
+  Omit<T, 'output' | 'providerResponse'> & {
+    output?: T['output'];
+    providerResponse?: Omit<ProviderResponse, 'data'>;
+    outputFile: string;
+    /** Output field → local file, for each file in the body `-o` saved. */
+    outputFiles?: Record<string, string>;
+    /** Output field → why its file was not saved (its link stays in the body). */
+    outputFilesSkipped?: Record<string, string>;
+  };
+
+/**
  * `--save`: write `doc` to `path` as given: the run document the API sent,
  * or the `{ error }` --json prints for a failed call. Written to a `.part`
  * file and renamed, like the overflow download, so a script never reads half
@@ -618,7 +896,41 @@ export function saveRun<T extends object>(
   }
 }
 
-export function formatRunDetail(data: RunDetailResponse): void {
+/** `41` → "41s", `1680` → "28m", `3720` → "1h 2m". */
+function formatWait(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.ceil(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${h}h ${rest}m` : `${h}h`;
+}
+
+/**
+ * The quota a run left, for the human output: "49 of 50 left, more in 28m".
+ * Undefined when the server sent no remaining count.
+ */
+export function rateLimitText(rl: RunRateLimit | undefined): string | undefined {
+  if (!rl || rl.remaining === undefined) return undefined;
+  const of = rl.limit !== undefined ? ` of ${rl.limit}` : '';
+  const more = rl.reset !== undefined && rl.reset > 0 ? `, more in ${formatWait(rl.reset)}` : '';
+  return `${rl.remaining}${of} left${more}`;
+}
+
+export interface RunDetailOptions {
+  /**
+   * `-o <file>`: the body goes to this file, so the human view leaves a
+   * success body out of stdout (it can be megabytes, and a text header
+   * followed by JSON is neither readable nor parseable). A provider error
+   * body is still shown: it is small and says what to do next. Mirrors what
+   * `--json` with `-o` leaves out (`writeRunOutputJson`). If the write then
+   * fails, `writeRunOutput` prints the body after all. Without `-o`, an
+   * overflowed body (a download link) gets a notice on how to save it.
+   */
+  outputFile?: string;
+}
+
+export function formatRunDetail(data: RunDetailResponse, opts: RunDetailOptions = {}): void {
   console.log();
   console.log(chalk.bold('Run Details'));
   console.log(chalk.gray('─'.repeat(40)));
@@ -644,6 +956,8 @@ export function formatRunDetail(data: RunDetailResponse): void {
   if (data.completedAt) {
     console.log(`  Completed: ${formatDate(data.completedAt)}`);
   }
+  const quota = rateLimitText(data.rateLimit);
+  if (quota) console.log(`  Rate limit: ${quota}`);
 
   const errorText = formatRunError(data.error);
   if (errorText) {
@@ -666,11 +980,20 @@ export function formatRunDetail(data: RunDetailResponse): void {
     formatStructuredInput(normalizedInput);
   }
 
-  const output = resolveOutput(data);
-  if (output) {
+  const source = resolveOutputSource(data);
+  if (source && !(opts.outputFile && source.field !== 'error')) {
     console.log();
     console.log(chalk.bold('Output'));
-    console.log(JSON.stringify(output, null, 2));
+    console.log(JSON.stringify(source.body, null, 2));
+    // `-o` downloads the body itself; without it, say that the Output above
+    // is a pointer, not the result, so it isn't mistaken for an empty one.
+    if (!opts.outputFile) {
+      const notice = overflowNotice(data.runId, source.body);
+      if (notice) {
+        console.log();
+        console.log(chalk.yellow(notice));
+      }
+    }
   }
 
   if (data.stoppable) {
@@ -741,22 +1064,83 @@ export function formatBalance(data: BalanceResponse): void {
   const value = Math.max(0, data.balance.value);
   const color = value > 0 ? chalk.green : chalk.yellow;
   console.log();
-  console.log(`  Balance: ${color(`$${value.toFixed(2)}`)} ${data.balance.currency}`);
+  // Millionths, like the API's wallet hints and Blocking Controls: one
+  // wallet reads the same number everywhere.
+  console.log(`  Balance: ${color(formatUsd(value))} ${data.balance.currency}`);
   if (data.held && data.held.value > 0) {
-    console.log(`  Held:    $${data.held.value.toFixed(2)} ${chalk.gray('(reserved by runs and resources in progress)')}`);
+    console.log(`  Held:    ${formatUsd(data.held.value)} ${chalk.gray('(reserved by runs and resources in progress)')}`);
   }
-  // At $0, say how to fund the wallet. `topup.stripe` is only sent to a key
-  // that may create a checkout session; `dashboard` may be absent, so fall
-  // back to the web app for this environment.
+  // At $0, say how to fund the wallet — ONE action, like the API's top-up
+  // hint: `topup.stripe` is only sent to a key that may create a checkout
+  // session, so it gets the command; any other key gets the dashboard
+  // (`dashboard` may be absent: fall back to the web app for this env).
   if (value <= 0 && (data.topup?.dashboard || data.topup?.stripe)) {
     const dashboard = data.topup.dashboard ?? `${WEB_BASE_URL}/wallet`;
     console.log(
       chalk.gray(
-        `  Top up at ${dashboard}${data.topup.stripe ? ' or run: monid topup -a <AMOUNT>' : ''}`,
+        data.topup.stripe
+          ? '  To top up, run: monid topup -a <AMOUNT>'
+          : `  To top up, go to ${dashboard}`,
       ),
     );
   }
   formatHints(data.hints ?? data.usage);
+  console.log();
+}
+
+// --- Spend ---
+
+function spendRow(name: string, item: UsageProvider, total: number): string[] {
+  const cost = Math.max(0, item.cost);
+  const share = total > 0 ? (cost / total) * 100 : 0;
+  return [
+    name,
+    item.runs.toLocaleString('en-US'),
+    formatUsd(cost),
+    total <= 0 ? '-' : cost > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`,
+  ];
+}
+
+function moreTopHint(shown: number, total: number, top?: string): string {
+  const remaining = total - shown;
+  if (top === 'all') return `  ${remaining} more`;
+  const next = top === '50' ? '--top all' : '--top 50 or --top all';
+  return `  ${remaining} more; use ${next}`;
+}
+
+export function formatSpend(data: UsageResponse): void {
+  const { runs, cost } = data.totals;
+  console.log();
+  console.log(
+    `  ${chalk.bold(formatUsd(cost))} ${data.currency} across ${runs.toLocaleString('en-US')} run(s), ${data.from.slice(0, 10)} to ${data.to.slice(0, 10)} (${data.range})`,
+  );
+  if (runs === 0) {
+    console.log(chalk.gray('  No runs in this range.'));
+    console.log();
+    return;
+  }
+
+  if (data.providers.length > 0) {
+    console.log();
+    renderTable(
+      ['Provider', 'Runs', 'Cost', 'Share'],
+      data.providers.map((p) => spendRow(p.providerName || p.provider, p, cost)),
+    );
+    if (data.providerCount > data.providers.length) {
+      console.log(chalk.gray(moreTopHint(data.providers.length, data.providerCount, data.top)));
+    }
+  }
+
+  if (data.endpoints.length > 0) {
+    console.log();
+    renderTable(
+      ['Endpoint', 'Runs', 'Cost', 'Share'],
+      data.endpoints.map((e) => spendRow(`${e.provider} ${e.endpoint}`, e, cost)),
+    );
+    if (data.endpointCount > data.endpoints.length) {
+      console.log(chalk.gray(moreTopHint(data.endpoints.length, data.endpointCount, data.top)));
+    }
+  }
   console.log();
 }
 
@@ -767,10 +1151,28 @@ export function promoCodeLabel(kind: string, code: string): string {
   return kind === 'signup_credit' ? `Signup credit (${code})` : code;
 }
 
+/**
+ * Said wherever the list shows no signup credit. The list is not proof that
+ * the signup credit was never granted: a credit granted at signup can be
+ * missing from it, and only redeeming `MONID-SIGNUP` tells (it answers
+ * "already redeemed" when the workspace has it).
+ */
+export const SIGNUP_CREDIT_LIST_NOTE =
+  'No signup credit is listed, but the list can miss one granted at signup. ' +
+  'To check, run "monid wallet promo-codes redeem -c MONID-SIGNUP": "already redeemed" means this workspace already has it, ' +
+  'and otherwise it redeems the credit now.';
+
+/** The `-j` output with {@link SIGNUP_CREDIT_LIST_NOTE} in `notes` when no signup credit is listed. */
+export function withSignupCreditNote(data: PromoCodesListResponse): PromoCodesListResponse {
+  if (data.items.some((p) => p.kind === 'signup_credit')) return data;
+  return { ...data, notes: [...(data.notes ?? []), SIGNUP_CREDIT_LIST_NOTE] };
+}
+
 export function formatPromoCodesList(data: PromoCodesListResponse): void {
   console.log();
   if (data.items.length === 0) {
-    console.log(chalk.gray('  No promo codes redeemed yet (no signup credit either).'));
+    console.log(chalk.gray('  No promo codes listed for this workspace.'));
+    console.log(chalk.gray(`  ${SIGNUP_CREDIT_LIST_NOTE}`));
     console.log();
     return;
   }
@@ -782,7 +1184,7 @@ export function formatPromoCodesList(data: PromoCodesListResponse): void {
   ]);
   renderTable(headers, rows);
   if (!data.items.some((p) => p.kind === 'signup_credit')) {
-    console.log(chalk.gray('  No signup credit on this workspace yet.'));
+    console.log(chalk.gray(`  ${SIGNUP_CREDIT_LIST_NOTE}`));
   }
   if (data.cursor) {
     console.log(chalk.gray(`More results available. Use --cursor ${data.cursor}`));
@@ -796,7 +1198,7 @@ export function formatRedeemPromoCode(
 ): void {
   console.log();
   console.log(`  Redeemed ${chalk.bold(code)}: ${chalk.green(`+$${data.amount.toFixed(2)}`)} ${data.currency}`);
-  console.log(`  Balance:  ${chalk.green(`$${data.balance.value.toFixed(2)}`)} ${data.balance.currency}`);
+  console.log(`  Balance:  ${chalk.green(formatUsd(data.balance.value))} ${data.balance.currency}`);
   console.log();
 }
 
@@ -1015,19 +1417,24 @@ function formatStructuredInput(input: EndpointInput): void {
  * are rendered as `Label: value`. Absent/empty input renders nothing.
  * `undefined`/`null` values are skipped (never printed). Object/array values
  * are JSON-stringified; everything else is coerced to a string.
+ * `log` picks the stream: stdout for results, `console.error` for an
+ * error's hints.
  */
-export function formatHints(hints: Record<string, unknown> | undefined): void {
+export function formatHints(
+  hints: Record<string, unknown> | undefined,
+  log: (...args: unknown[]) => void = console.log,
+): void {
   if (!hints || typeof hints !== 'object') return;
   const entries = Object.entries(hints).filter(
     ([, value]) => value !== undefined && value !== null,
   );
   if (entries.length === 0) return;
 
-  console.log();
-  console.log(chalk.bold('Hints'));
+  log();
+  log(chalk.bold('Hints'));
   for (const [key, value] of entries) {
     const rendered = typeof value === 'object' ? JSON.stringify(value) : String(value);
-    console.log(`  ${chalk.gray(`${key}:`)} ${rendered}`);
+    log(`  ${chalk.gray(`${key}:`)} ${rendered}`);
   }
 }
 
@@ -1036,13 +1443,14 @@ export function formatHints(hints: Record<string, unknown> | undefined): void {
 /**
  * Format a control amount. The API sends control amounts as plain USD
  * numbers; anything else (missing, or an unexpected shape) renders as '-'
- * rather than crashing the whole run render. Four decimals, like run
- * prices: many runs cost under a cent.
+ * rather than crashing the whole run render. Millionths of a dollar (the
+ * wallet's own precision) with trailing zeros dropped, but always cents:
+ * 0.219685 → $0.219685, 0.5 → $0.50, 0.016 → $0.016.
  */
-function formatUsd(n: unknown): string {
-  return typeof n === 'number' && Number.isFinite(n)
-    ? `$${Math.max(0, n).toFixed(4)}`
-    : '-';
+export function formatUsd(n: unknown): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '-';
+  const [whole, frac = ''] = Math.max(0, n).toFixed(6).split('.');
+  return `$${whole}.${frac.replace(/0+$/, '').padEnd(2, '0')}`;
 }
 
 function formatRunControl(control: RunControl): void {
@@ -1309,7 +1717,11 @@ export function formatPriceCompact(p: Price): string {
 
 function truncate(str: string, maxLen: number): string {
   if (str.length <= maxLen) return str;
-  return str.slice(0, maxLen - 3) + '...';
+  const cut = str.slice(0, maxLen - 3);
+  // Prefer a word boundary so the wrapped column never ends mid-word.
+  const space = cut.lastIndexOf(' ');
+  const head = space > maxLen / 2 ? cut.slice(0, space) : cut;
+  return head.trimEnd() + '...';
 }
 
 /**
