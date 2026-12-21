@@ -112,17 +112,22 @@ export class MonidAPI {
     const attempts = retryable ? this.maxAttempts : 1;
     for (let attempt = 1; ; attempt++) {
       const backoff = this.retryDelayMs * 2 ** (attempt - 1);
-      let res: Response;
-      let raw: string;
+      let res: Response | undefined;
+      let raw = '';
       try {
         res = await fetch(url, init);
-        raw = res.status === 204 ? '' : await res.text();
+        if (res.status !== 204) raw = await res.text();
       } catch (cause) {
-        if (attempt < attempts) {
-          await sleep(backoff);
-          continue;
+        // An error answer whose body dropped still has its status and
+        // headers: they decide below, as for any error answer. Retrying it
+        // blindly would repeat a 400 or skip a long Retry-After.
+        if (!res || res.ok) {
+          if (attempt < attempts) {
+            await sleep(backoff);
+            continue;
+          }
+          throw networkError(method, path, cause, attempt, retryable, opts?.idempotencyKey);
         }
-        throw networkError(method, path, cause, attempt, retryable, opts?.idempotencyKey);
       }
       if (attempt < attempts) {
         const retryIn = transientRetryDelay(res, raw, backoff, opts);
@@ -215,6 +220,8 @@ export class MonidAPI {
         'INVALID_RESPONSE',
         `Expected JSON from ${url} but got ${describeBody(res, raw)}`,
         res.status,
+        // A keyed run that got a broken 2xx may well exist: keep the key.
+        { idempotencyKey: opts?.idempotencyKey },
       );
     }
 

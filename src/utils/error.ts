@@ -143,7 +143,13 @@ export function friendlyMessage(err: MonidError): string {
 /** A `monid run` failure that leaves it unknown whether the run was created. */
 function runMayExist(err: unknown, code: string): boolean {
   const status = err instanceof MonidError ? err.statusCode : undefined;
-  return code === 'NETWORK_ERROR' || code === 'IDEMPOTENCY_KEY_IN_USE' || (status !== undefined && status >= 500);
+  return (
+    code === 'NETWORK_ERROR' ||
+    code === 'IDEMPOTENCY_KEY_IN_USE' ||
+    // A 2xx the CLI could not read: the run was probably created.
+    code === 'INVALID_RESPONSE' ||
+    (status !== undefined && status >= 500)
+  );
 }
 
 /**
@@ -222,9 +228,10 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
     // sync run, the socket dropped). The key gets it back without a new charge.
     console.error(`  Idempotency key: ${context.idempotencyKey}`);
     if (code !== 'NETWORK_ERROR') {
+      const wait = context.retryAfterSec !== undefined ? `Wait ${context.retryAfterSec}s, then repeat` : 'Repeat';
       console.error(
         chalk.gray(
-          `  The run may still have been created. Repeat the same command with --idempotency-key '${context.idempotencyKey}' to get it without a second charge.`,
+          `  The run may still have been created. ${wait} the same command with --idempotency-key '${context.idempotencyKey}' to get it without a second charge.`,
         ),
       );
     }

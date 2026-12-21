@@ -121,4 +121,23 @@ describe('monid run: Idempotency-Key and recovery from a gateway 504', () => {
     expect(JSON.parse(out).error.idempotencyKey).toBeUndefined();
     expect(keys.length).toBe(1);
   });
+
+  it('a 503 that asks for a long wait names the wait next to the key, in text', async () => {
+    answers = [
+      () => Response.json({ code: 503, message: 'provisioning', errorCode: 'SERVICE_UNAVAILABLE' }, { status: 503, headers: { 'Retry-After': '30' } }),
+    ];
+    const { code, err } = await monidRun('--idempotency-key', 'job-9');
+    expect(code).toBe(1);
+    expect(err).toContain('Idempotency key: job-9');
+    expect(err).toContain("Wait 30s, then repeat the same command with --idempotency-key 'job-9'");
+  });
+
+  it('keeps the key when a 2xx answer is not JSON (the run was likely created)', async () => {
+    answers = [() => new Response('{"runId": "01', { status: 200 })];
+    const { code, out } = await monidRun('-j', '--idempotency-key', 'job-10');
+    expect(code).toBe(1);
+    const doc = JSON.parse(out);
+    expect(doc.error.code).toBe('INVALID_RESPONSE');
+    expect(doc.error.idempotencyKey).toBe('job-10');
+  });
 });

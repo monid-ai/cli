@@ -642,4 +642,45 @@ describe('MonidAPI run with an Idempotency-Key (MON-1090)', () => {
     expect((err as MonidError).retryAfterSec).toBe(30);
     expect(keys.length).toBe(1);
   });
+
+  /** An error answer whose body stream drops after the headers. */
+  const droppedErrorBody = (status: number, headers: Record<string, string> = {}) => () =>
+    ({
+      ok: false,
+      status,
+      headers: new Headers(headers),
+      text: async () => {
+        throw new TypeError('terminated');
+      },
+    }) as unknown as Response;
+
+  it('keeps the status and Retry-After of a 503 whose body dropped, and does not retry it', async () => {
+    const keys = sequence([droppedErrorBody(503, { 'retry-after': '30' })]);
+    const err = await new MonidAPI(fast)
+      .run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k-503' })
+      .then(() => null, (e: unknown) => e);
+    expect((err as MonidError).statusCode).toBe(503);
+    expect((err as MonidError).retryAfterSec).toBe(30);
+    expect((err as MonidError).idempotencyKey).toBe('k-503');
+    expect(keys.length).toBe(1);
+  });
+
+  it('does not retry a 400 whose body dropped, and keeps it a 400', async () => {
+    const keys = sequence([droppedErrorBody(400)]);
+    const err = await new MonidAPI(fast)
+      .run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k' })
+      .then(() => null, (e: unknown) => e);
+    expect((err as MonidError).statusCode).toBe(400);
+    expect((err as MonidError).code).not.toBe('NETWORK_ERROR');
+    expect(keys.length).toBe(1);
+  });
+
+  it('keeps the key on a 2xx that is not JSON', async () => {
+    sequence([() => new Response('{"runId": "01', { status: 200 })]);
+    const err = await new MonidAPI(fast)
+      .run('p', '/e', undefined, undefined, undefined, { idempotencyKey: 'k-bad' })
+      .then(() => null, (e: unknown) => e);
+    expect((err as MonidError).code).toBe('INVALID_RESPONSE');
+    expect((err as MonidError).idempotencyKey).toBe('k-bad');
+  });
 });
