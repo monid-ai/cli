@@ -62,8 +62,11 @@ describe('parseJsonArg', () => {
   });
 
   it('points a file path at the matching file flag', () => {
-    const path = file("it's here.json", '{}');
-    expect(() => parseJsonArg(path, '--path')).toThrow(`--path-file '${path.replace(/'/g, "'\\''")}'`);
+    const path = file('query body.json', '{}');
+    expect(() => parseJsonArg(path, '--path')).toThrow(`--path-file '${path}'`);
+    // An apostrophe gets double quotes: PowerShell can't run 'O'\''Brien'.
+    const apostrophe = file("o'brien.json", '{}');
+    expect(() => parseJsonArg(apostrophe, '--query')).toThrow(`--query-file "${apostrophe}"`);
     expect(() => parseJsonArg('missing.json', '-i')).toThrow(/-i takes a JSON string.*-f <path>/);
   });
 

@@ -263,7 +263,8 @@ export function misplacedInputHint(message: string, passed: RunInputFlags): stri
   ];
   for (const slot of slots) {
     if (slot.used) continue;
-    const m = new RegExp(`\\b${slot.key}\\.([\\w-]+(?:\\.[\\w-]+)*)`).exec(message);
+    // Only a root slot: `body.queryParams.q` is a body field, not a query one.
+    const m = new RegExp(`(?:^|[^\\w.])${slot.key}\\.([\\w-]+(?:\\.[\\w-]+)*)`).exec(message);
     if (!m) continue;
     const field = m[1]!;
     // `address.city` is a nested field: show {"address": {"city": ...}}.

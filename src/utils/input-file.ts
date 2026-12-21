@@ -78,6 +78,9 @@ const FILE_FLAG: Record<string, string> = { '-i': '-f', '--query': '--query-file
 
 /** Single-quote a value for a shell command the user can copy (as run.ts does for `runs get`). */
 function shellArg(value: string): string {
+  // A name with an apostrophe goes in double quotes: PowerShell has no
+  // backslash escape for ', and bash keeps backslashes in "C:\O'Brien" as is.
+  if (value.includes("'") && !/["$`]|\\$/.test(value)) return `"${value}"`;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 

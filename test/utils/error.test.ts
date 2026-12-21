@@ -187,6 +187,9 @@ describe('misplacedInputHint', () => {
     expect(misplacedInputHint('pathParams.id required', none)).toContain('--path');
     expect(misplacedInputHint('body.url required', none)).toContain("-i '");
   });
+  it('reads only a root slot, not a body field named like one', () => {
+    expect(misplacedInputHint('body.queryParams.q: expected string, received undefined', { ...none, body: true })).toBe('');
+  });
   it('builds a nested example for a dotted field', () => {
     expect(misplacedInputHint('body.address.city required', none)).toContain(`-i '{"address": {"city": ...}}'`);
   });
