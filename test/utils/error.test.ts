@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleError, MonidError, withRunContext } from '../../src/utils/error.js';
+import { handleError, misplacedInputHint, MonidError, withRunContext } from '../../src/utils/error.js';
 import { PollTimeoutError } from '../../src/utils/poll.js';
 
 describe('handleError', () => {
@@ -174,6 +174,28 @@ describe('handleError', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('misplacedInputHint', () => {
+  const none = { body: false, query: false, path: false };
+  it('names --query and --query-file for a missing queryParams field', () => {
+    expect(misplacedInputHint('queryParams.q: expected string, received undefined', { ...none, body: true }))
+      .toContain(`--query '{"q": ...}' (or --query-file)`);
+  });
+  it('names --path and -i for the other slots', () => {
+    expect(misplacedInputHint('pathParams.id required', none)).toContain('--path');
+    expect(misplacedInputHint('body.url required', none)).toContain("-i '");
+  });
+  it('reads only a root slot, not a body field named like one', () => {
+    expect(misplacedInputHint('body.queryParams.q: expected string, received undefined', { ...none, body: true })).toBe('');
+  });
+  it('builds a nested example for a dotted field', () => {
+    expect(misplacedInputHint('body.address.city required', none)).toContain(`-i '{"address": {"city": ...}}'`);
+  });
+  it('is empty when that input was passed or the message names no slot', () => {
+    expect(misplacedInputHint('queryParams.q required', { ...none, query: true })).toBe('');
+    expect(misplacedInputHint('something else', none)).toBe('');
   });
 });
 
