@@ -1,0 +1,190 @@
+{
+  "results": [
+    {
+      "provider": "exa",
+      "providerName": "Exa",
+      "endpoint": "/search",
+      "description": "Search the web and extract contents from the results.",
+      "price": {
+        "type": "TIERED",
+        "amount": {
+          "value": 0.004,
+          "currency": "USD"
+        },
+        "tiers": [
+          {
+            "label": "auto search",
+            "when": {
+              "type": "auto"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.007,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "lite search",
+            "when": {
+              "type": "lite"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.004,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "instant search",
+            "when": {
+              "type": "instant"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.004,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "fast search",
+            "when": {
+              "type": "fast"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.007,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "neural search",
+            "when": {
+              "type": "neural"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.004,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "deep-lite search",
+            "when": {
+              "type": "deep-lite"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.012,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "deep search",
+            "when": {
+              "type": "deep"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.012,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "deep-reasoning search",
+            "when": {
+              "type": "deep-reasoning"
+            },
+            "price": {
+              "type": "PER_CALL",
+              "amount": {
+                "value": 0.015,
+                "currency": "USD"
+              }
+            },
+            "role": "primary"
+          },
+          {
+            "label": "Results above 10",
+            "selector": {
+              "label": "Results above 10",
+              "key": "results",
+              "in": "output",
+              "offset": 10
+            },
+            "price": {
+              "type": "PER_RESULT",
+              "amount": {
+                "value": 0.001,
+                "currency": "USD"
+              }
+            }
+          }
+        ],
+        "notes": [
+          "Per call by type, 10 results included: lite, instant and neural $0.004; auto and fast $0.007; deep-lite and deep $0.012; deep-reasoning $0.015. Each result returned above 10 adds $0.001; each result summary adds $0.001. Paid by x402 or MPP, a call is quoted up front for the numResults requested."
+        ]
+      },
+      "byok": {
+        "enabled": true,
+        "fallback": true
+      },
+      "score": 0.71,
+      "tags": [],
+      "metrics": {
+        "status": "healthy",
+        "runTimeMs": {
+          "p50": 1400
+        }
+      }
+    },
+    {
+      "provider": "tinyfish",
+      "providerName": "TinyFish",
+      "endpoint": "/search",
+      "description": "Search the live web, news, or research papers.",
+      "price": {
+        "type": "PER_CALL",
+        "amount": {
+          "value": 0.005,
+          "currency": "USD"
+        }
+      },
+      "score": 0.68,
+      "tags": [
+        "no-markup"
+      ],
+      "metrics": {
+        "status": "healthy",
+        "runTimeMs": {
+          "p50": 3200
+        }
+      }
+    }
+  ],
+  "query": "web search",
+  "count": 2,
+  "hints": {
+    "your own credentials": "Results with byok run on your workspace's own credentials: Monid charges nothing for a call on them, and the vendor bills your account. Where byok.fallback is true and the vendor refuses the credentials, the call can be repeated on Monid's key. That fallback is estimated from the price shown and made only when the estimate is within maxCost and your wallet, budget and run cap allow it. Where maxCost is optional, omitting it can allow a paid fallback. Set it to 0 to rule out a paid fallback. A fallback that returns a result is charged as any run on Monid's key, which can be more than the estimate."
+  }
+}

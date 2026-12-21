@@ -303,6 +303,24 @@ export interface OfferBlock {
   listPrice?: Price;
 }
 
+/**
+ * Present on an endpoint whose runs use the workspace's OWN vendor
+ * credentials (BYOK): Monid charges nothing for a call on them and the
+ * vendor bills the workspace's own account. Absent when runs use Monid's
+ * key. The page hint `your own credentials` (discover) and the first entry
+ * of `notes` (inspect) say what it means for the price.
+ */
+export interface EndpointByok {
+  /** Always true: the field is absent otherwise. */
+  enabled: true;
+  /**
+   * The workspace's fallback setting for this provider: whether a call the
+   * vendor refuses with a key or account problem can be made once more on
+   * Monid's key, estimated from `price` and charged as any run on it.
+   */
+  fallback: boolean;
+}
+
 /** `GET /public/v1/tags`: the public tags and what each one means. */
 export interface TagsResponse {
   tags: Array<{ tag: string; description: string }>;
@@ -316,6 +334,8 @@ export interface DiscoverResult {
   endpoint: string;
   description: string;
   price: Price;
+  /** Runs on the workspace's own vendor credentials. Absent otherwise. */
+  byok?: EndpointByok;
   score: number;
   tags: string[];
   /** Present when this result is ITSELF an offer: its short text. */
@@ -362,6 +382,8 @@ export interface InspectResponse {
   /** Legacy flat input schema. Used as fallback when `input` is absent. */
   inputSchema?: Record<string, unknown>;
   price: Price;
+  /** Runs on the workspace's own vendor credentials. Absent otherwise. */
+  byok?: EndpointByok;
   tags?: string[];
   /** Present only on an offer (free tier / promotion). */
   offer?: OfferBlock;
