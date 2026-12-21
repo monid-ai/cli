@@ -721,6 +721,15 @@ async function saveRunOutput(
  * JSON mode. A failed download prints a warning and exits 1 in human mode; in
  * JSON mode it throws for `writeRunOutputJson` to report.
  */
+/** Print a body `-o` could not save; a provider error body was already shown. */
+function printUnsavedBody(data: Pick<RunDetailResponse, 'providerResponse' | 'output'>): void {
+  const source = resolveOutputSource(data);
+  if (!source || source.field === 'error') return;
+  console.log();
+  console.log(chalk.bold('Output'));
+  console.log(JSON.stringify(source.body, null, 2));
+}
+
 export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
@@ -739,7 +748,11 @@ export async function writeRunOutput(
   try {
     files = await saveRunOutput(output, path, keep);
   } catch (err) {
-    if (json || !(err instanceof OutputDownloadError)) throw err;
+    if (json) throw err;
+    // The human view left this body out because `-o` was to hold it
+    // (`formatRunDetail`); the write failed, so print it rather than lose it.
+    printUnsavedBody(data);
+    if (!(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
     return undefined;
@@ -849,7 +862,8 @@ export interface RunDetailOptions {
    * success body out of stdout (it can be megabytes, and a text header
    * followed by JSON is neither readable nor parseable). A provider error
    * body is still shown: it is small and says what to do next. Mirrors what
-   * `--json` with `-o` leaves out (`writeRunOutputJson`). Without `-o`, an
+   * `--json` with `-o` leaves out (`writeRunOutputJson`). If the write then
+   * fails, `writeRunOutput` prints the body after all. Without `-o`, an
    * overflowed body (a download link) gets a notice on how to save it.
    */
   outputFile?: string;

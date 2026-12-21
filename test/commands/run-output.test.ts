@@ -315,6 +315,21 @@ describe('human stdout when -o wrote the body', () => {
       expect(stdout()).toContain(marker);
     });
 
+    it(`${c.name} -o prints the body when the file can't be written`, async () => {
+      (c.mock() as Mock<any>).mockResolvedValue(
+        response({ output: { data: [marker] }, providerResponse: { httpStatus: 200 } }),
+      );
+      const missingPath = join(dir, 'missing', 'out.json');
+
+      await cli.parse([...c.args, '-o', missingPath]);
+
+      // The write failed, so stdout is the only copy of the body.
+      expect(existsSync(missingPath)).toBe(false);
+      expect(stdout()).toContain(marker);
+      expect(stdout()).not.toContain('Output written to');
+      expect(process.exitCode).toBe(1);
+    });
+
     it(`${c.name} without -o still prints the body`, async () => {
       (c.mock() as Mock<any>).mockResolvedValue(
         response({ output: { data: [marker] }, providerResponse: { httpStatus: 200 } }),
