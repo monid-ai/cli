@@ -20,7 +20,7 @@ function memFs(
   const io: StoreFs = {
     mkdirSync: () => undefined,
     readFileSync: (p) => {
-      const v = files.get(p);
+      const v = files.get(opts.links?.[p] ?? p);
       if (v === undefined) throw err('ENOENT');
       return v;
     },
@@ -152,9 +152,10 @@ describe('YamlStore', () => {
     const { io, files } = memFs({ links });
     const s = new YamlStore<S>('/cfg', 'config', 0o600, io);
     links[s.path] = '/dotfiles/monid-config.yaml';
-    files.set('/dotfiles/monid-config.yaml', 'a: old\n');
+    files.set('/dotfiles/monid-config.yaml', 'a: old\nb: 1\n');
     s.set('a', 'new');
-    expect(files.get('/dotfiles/monid-config.yaml')).toBe('a: new\n');
+    expect(s.store).toEqual({ a: 'new', b: 1 });
+    expect(files.get('/dotfiles/monid-config.yaml')).toBe('a: new\nb: 1\n');
     expect(files.has(s.path)).toBe(false);
   });
 });
