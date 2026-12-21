@@ -29,7 +29,7 @@ function strippedQuotesHint(error: Error): void {
     `error: ${error.message}\n` +
       'If you passed inline JSON with -i, --query or --path, your shell probably removed its double quotes ' +
       'and split it at spaces (Windows PowerShell 5.1 does this). Put the JSON in a file and pass it with ' +
-      '-f, --query-file or --path-file, or escape each inner double quote as \\".',
+      '-f, --query-file or --path-file, or escape each inner double quote as \\" (not enough for a value ending in a backslash).',
   );
   process.exit(error.exitCode);
 }

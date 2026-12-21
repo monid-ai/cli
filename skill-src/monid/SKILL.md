@@ -634,7 +634,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 monid run -p some-provider -e '/users/{userId}/posts' -f body.json --query-file query.json --path-file path.json -w -o out.json
 ```
 
-Inline JSON also works in 5.1 if you escape every inner double quote as `\"` (`--query '{\"limit\": 10}'`). Don't add that escaping in bash, zsh or Git Bash, where the plain `'{"key": "value"}'` form is right. PowerShell 7.3+ also takes the plain form when it runs the npm `monid.ps1` shim (the default). If inline JSON still fails there, for example because only `monid.cmd` is installed, use the file flags. Quote an endpoint that contains `{` `}`.
+Inline JSON also works in 5.1 if you escape every inner double quote as `\"` (`--query '{\"limit\": 10}'`). That escaping breaks when a value ends in a backslash, such as a Windows folder `C:\temp\`, so use the file flags for those. Don't add that escaping in bash, zsh or Git Bash, where the plain `'{"key": "value"}'` form is right. PowerShell 7.3+ also takes the plain form when it runs the npm `monid.ps1` shim (the default). If inline JSON still fails there, for example because only `monid.cmd` is installed, use the file flags. Quote an endpoint that contains `{` `}`.
 
 `-o` files are UTF-8 without a byte-order mark. Windows PowerShell 5.1 reads such files as ANSI, so non-ASCII text looks garbled; read them with `Get-Content -Encoding UTF8 out.json` (or `[System.IO.File]::ReadAllText`).
 
