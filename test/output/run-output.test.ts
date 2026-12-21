@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll, afterEach } from 'bun:test';
+import { describe, it, expect, afterAll, afterEach, spyOn } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -9,6 +9,7 @@ import {
   findOutputFiles,
   outputFilePath,
   resolveOutputSource,
+  formatRunDetail,
   MAX_OUTPUT_FILE_BYTES,
 } from '../../src/output/format.js';
 import type { RunDetailResponse } from '../../src/api/types.js';
@@ -302,5 +303,35 @@ describe('writeRunOutputJson after a successful write', () => {
     expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual({ items: [1] });
     const { providerResponse: _pr, ...rest } = run;
     expect(saved).toEqual({ ...rest, output, providerResponse: { httpStatus: 200 }, outputFile: path });
+  });
+});
+
+describe('formatRunDetail with an overflowed body', () => {
+  function capture(run: RunDetailResponse, outputPath?: string): string {
+    const spy = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      formatRunDetail(run, { outputFile: outputPath });
+      return spy.mock.calls.map((c) => c.join(' ')).join('\n');
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('says the Output is a link to the body and how to save it', () => {
+    const out = capture(makeRun({ runId: '01ABC', output: { data: envelope } }));
+    expect(out).toContain('too large to return inline');
+    expect(out).toContain(envelope.link_expires_at);
+    expect(out).toContain('monid runs get -r 01ABC -o out.json');
+  });
+
+  it('stays quiet when -o is downloading the body', () => {
+    const out = capture(makeRun({ output: { data: envelope } }), 'out.json');
+    expect(out).not.toContain('too large to return inline');
+  });
+
+  it('stays quiet for an inline body and for files next to other fields', () => {
+    expect(capture(makeRun({ output: { items: [1] } }))).not.toContain('too large');
+    const image = { size: '1x1', image: { ...envelope, content_type: 'image/png' } };
+    expect(capture(makeRun({ output: image }))).not.toContain('too large');
   });
 });
