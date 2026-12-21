@@ -31,6 +31,13 @@ export interface RunErrorContext {
   rateLimit?: RateLimitDetails;
   /** The error body's `hints`: what to do next, rendered for the CLI. */
   hints?: Record<string, unknown>;
+  /**
+   * The `Idempotency-Key` a `monid run` sent. When the failure left it
+   * unknown whether the run was created (no response, a gateway 504),
+   * repeating the command with this key returns that run instead of
+   * starting — and charging — a second one.
+   */
+  idempotencyKey?: string;
 }
 
 export class MonidError extends Error {
@@ -42,6 +49,7 @@ export class MonidError extends Error {
   limitedOn?: string;
   rateLimit?: RateLimitDetails;
   hints?: Record<string, unknown>;
+  idempotencyKey?: string;
 
   constructor(
     code: string,
@@ -59,6 +67,7 @@ export class MonidError extends Error {
     this.limitedOn = context?.limitedOn;
     this.rateLimit = context?.rateLimit;
     this.hints = context?.hints;
+    this.idempotencyKey = context?.idempotencyKey;
   }
 }
 
@@ -112,6 +121,7 @@ export function withRunContext(err: unknown, context: RunErrorContext): MonidErr
   if (err instanceof MonidError) {
     err.runId ??= context.runId;
     err.status ??= context.status;
+    err.idempotencyKey ??= context.idempotencyKey;
     return err;
   }
   const message = err instanceof Error ? err.message : String(err);
@@ -153,6 +163,18 @@ export function friendlyMessage(err: MonidError): string {
       }
       return serverMsg;
   }
+}
+
+/** A `monid run` failure that leaves it unknown whether the run was created. */
+function runMayExist(err: unknown, code: string): boolean {
+  const status = err instanceof MonidError ? err.statusCode : undefined;
+  return (
+    code === 'NETWORK_ERROR' ||
+    code === 'IDEMPOTENCY_KEY_IN_USE' ||
+    // A 2xx the CLI could not read: the run was probably created.
+    code === 'INVALID_RESPONSE' ||
+    (status !== undefined && status >= 500)
+  );
 }
 
 /**
@@ -198,6 +220,10 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
     if (Object.keys(rateLimit).length > 0) out.rateLimit = rateLimit;
   }
   if (context.hints) out.hints = context.hints;
+  // Only where it is the way back to a run whose fate is unknown.
+  if (context.idempotencyKey && !context.runId && runMayExist(err, code)) {
+    out.idempotencyKey = context.idempotencyKey;
+  }
 
   if (json) {
     const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };
@@ -222,6 +248,18 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
           : `  Inspect it with: monid runs get -r ${context.runId}`,
       ),
     );
+  } else if (out.idempotencyKey) {
+    // No run id came back, but the run may exist (the edge gave up on a slow
+    // sync run, the socket dropped). The key gets it back without a new charge.
+    console.error(`  Idempotency key: ${context.idempotencyKey}`);
+    if (code !== 'NETWORK_ERROR') {
+      const wait = context.retryAfterSec !== undefined ? `Wait ${context.retryAfterSec}s, then repeat` : 'Repeat';
+      console.error(
+        chalk.gray(
+          `  The run may still have been created. ${wait} the same command with --idempotency-key '${context.idempotencyKey}' to get it without a second charge.`,
+        ),
+      );
+    }
   }
 
   // AUTH_FAILED: the CLI's own "no key configured"; UNAUTHENTICATED: the
