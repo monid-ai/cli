@@ -5,6 +5,7 @@ import { handleError, MonidError } from '../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
 import { formatInspectResult } from '../output/format.js';
 import { startSpinner, succeedSpinner, stopSpinner } from '../output/spinner.js';
+import { endpointOption } from '../utils/msys.js';
 
 export const inspectCommand = new Command()
   .name('inspect')
@@ -14,6 +15,7 @@ export const inspectCommand = new Command()
   })
   .option('-e, --endpoint <endpoint:string>', 'Endpoint name.', {
     required: true,
+    value: endpointOption,
   })
   .option('-j, --json', 'Output as JSON.')
   .action(async ({ provider, endpoint, json }) => {

@@ -3,8 +3,9 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from '@cliffy/command';
 import { handleError } from '../../utils/error.js';
+import { filePathOption } from '../../utils/msys.js';
 
-// The build bundles the CLI into dist/index.js and ships the skill at
+// The build bundles the CLI into dist/cli.js and ships the skill at
 // dist/skills/monid/SKILL.md, so this is the skill of the `monid` that runs,
 // however it was installed. Run from source, nothing is at this path.
 const SKILL_PATH = fileURLToPath(new URL('./skills/monid/SKILL.md', import.meta.url));
@@ -37,7 +38,7 @@ function writeSkill(skill: Buffer, path: string): void {
 export const skillGetCommand = new Command()
   .name('get')
   .description('Print the skill that ships with this CLI, or write it to a file.')
-  .option('-o, --output <file:string>', 'Write the skill to this file, creating missing parent directories.')
+  .option('-o, --output <file:string>', 'Write the skill to this file, creating missing parent directories.', { value: filePathOption })
   .action(({ output }) => {
     try {
       const skill = readShippedSkill();
