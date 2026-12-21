@@ -1,9 +1,9 @@
 import chalk from 'chalk';
-import { Command } from '@cliffy/command';
+import { Command, ValidationError } from '@cliffy/command';
 import { MonidAPI } from '../api/client.js';
 import { ConfigManager } from '../config/manager.js';
-import { handleError, MonidError, withRunContext } from '../utils/error.js';
-import { readJsonInputFile } from '../utils/input-file.js';
+import { handleError, misplacedInputHint, MonidError, withRunContext } from '../utils/error.js';
+import { parseJsonArg, readJsonInputFile } from '../utils/input-file.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
 import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun, rateLimitText, pendingRunEnvelope, printPendingRun } from '../output/format.js';
 import {
@@ -17,6 +17,22 @@ import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
 import { endpointOption, filePathOption } from '../utils/msys.js';
+
+/**
+ * When a shell strips the double quotes from inline JSON (Windows PowerShell
+ * 5.1, or `monid.cmd` run from PowerShell 7.3+), `{"q": "a b"}` arrives as `{q: a b}` and is
+ * split at the space, so cliffy only sees stray arguments. Say why.
+ */
+function strippedQuotesHint(error: Error): void {
+  if (!(error instanceof ValidationError) || !error.message.startsWith('No arguments allowed')) return;
+  console.error(
+    `error: ${error.message}\n` +
+      'If you passed inline JSON with -i, --query or --path, your shell probably removed its double quotes ' +
+      'and split it at spaces (Windows PowerShell 5.1 does this). Put the JSON in a file and pass it with ' +
+      '-f, --query-file or --path-file, or escape each inner double quote as \\" (not enough for a value ending in a backslash).',
+  );
+  process.exit(error.exitCode);
+}
 
 /** A fresh `Idempotency-Key` for one `monid run` call. */
 export function newIdempotencyKey(): string {
@@ -33,10 +49,12 @@ export const runCommand = new Command()
     required: true,
     value: endpointOption,
   })
-  .option('-i, --input <input:string>', 'Body input JSON string.')
+  .option('-i, --input <input:string>', 'Body input JSON string.', { conflicts: ['input-file'] })
   .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.', { value: filePathOption })
-  .option('--query <query:string>', 'Query parameters JSON string.')
-  .option('--path <path:string>', 'Path parameters JSON string.')
+  .option('--query <query:string>', 'Query parameters JSON string.', { conflicts: ['query-file'] })
+  .option('--query-file <queryFile:string>', 'Read query parameters from a JSON file.', { value: filePathOption })
+  .option('--path <path:string>', 'Path parameters JSON string.', { conflicts: ['path-file'] })
+  .option('--path-file <pathFile:string>', 'Read path parameters from a JSON file.', { value: filePathOption })
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
@@ -45,12 +63,15 @@ export const runCommand = new Command()
     'Idempotency key for this run (default: a new one per call). Repeat a call with the same key and input to get the same run instead of a new, separately charged one.',
   )
   .option('-j, --json', 'Output as JSON.')
+  .error(strippedQuotesHint)
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
     const input = options.input as string | undefined;
     const inputFile = options.inputFile as string | undefined;
     const queryRaw = options.query as string | undefined;
     const pathRaw = options.path as string | undefined;
+    const queryFile = options.queryFile as string | undefined;
+    const pathFile = options.pathFile as string | undefined;
     // Every run carries a key, so the CLI can safely repeat a POST /v1/run
     // whose answer it never saw (socket drop, the edge's 504 on a slow sync
     // run): the repeat returns the same run, not a second charge. Printed on
@@ -75,37 +96,13 @@ export const runCommand = new Command()
         );
       }
 
-      // Parse body input
-      let bodyData: Record<string, unknown> | undefined;
-      if (input) {
-        try {
-          bodyData = JSON.parse(input);
-        } catch {
-          throw new Error('Invalid JSON input. Use -i \'{"key": "value"}\' format.');
-        }
-      } else if (inputFile) {
-        bodyData = readJsonInputFile(inputFile);
-      }
-
-      // Parse query params
-      let queryParams: Record<string, unknown> | undefined;
-      if (queryRaw) {
-        try {
-          queryParams = JSON.parse(queryRaw);
-        } catch {
-          throw new Error('Invalid JSON for --query. Use --query \'{"key": "value"}\' format.');
-        }
-      }
-
-      // Parse path params
-      let pathParams: Record<string, unknown> | undefined;
-      if (pathRaw) {
-        try {
-          pathParams = JSON.parse(pathRaw);
-        } catch {
-          throw new Error('Invalid JSON for --path. Use --path \'{"key": "value"}\' format.');
-        }
-      }
+      // Parse body, query and path input: inline JSON or a JSON file.
+      const bodyData = input ? parseJsonArg(input, '-i')
+        : inputFile ? readJsonInputFile(inputFile) : undefined;
+      const queryParams = queryRaw ? parseJsonArg(queryRaw, '--query')
+        : queryFile ? readJsonInputFile(queryFile) : undefined;
+      const pathParams = pathRaw ? parseJsonArg(pathRaw, '--path')
+        : pathFile ? readJsonInputFile(pathFile) : undefined;
 
       const api = new MonidAPI({ apiKey: active.credential.key });
 
@@ -287,6 +284,16 @@ export const runCommand = new Command()
         err = withRunContext(err, { runId: createdRun.runId, status: createdRun.status });
       } else if (err instanceof MonidError) {
         err = withRunContext(err, { idempotencyKey });
+      }
+      // A 400 that names `queryParams.q` etc. does not say the value was sent
+      // under the wrong flag; say which flag carries that slot.
+      if (err instanceof MonidError && err.statusCode === 400) {
+        const hint = misplacedInputHint(err.message, {
+          body: Boolean(input || inputFile),
+          query: Boolean(queryRaw || queryFile),
+          path: Boolean(pathRaw || pathFile),
+        });
+        if (hint) err.message = `${err.message}\n  ${hint}`;
       }
       handleError(err, json, savedRun ? undefined : save);
     }

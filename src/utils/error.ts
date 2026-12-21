@@ -277,3 +277,44 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   if (savePath) saveRun({ error: out }, savePath);
   process.exitCode = 1;
 }
+
+/** Which of `monid run`'s inputs the user passed, inline or from a file. */
+export interface RunInputFlags {
+  body: boolean;
+  query: boolean;
+  path: boolean;
+}
+
+/**
+ * The API reports a field in the wrong place as a validation error that names
+ * only the slot it looked in (`queryParams.q: expected string, received
+ * undefined`). It cannot know the user put the value under -i. The CLI can:
+ * when the error names `queryParams.<f>`, `pathParams.<f>` or `body.<f>` and
+ * that input was not passed, say which flag carries that slot.
+ * Returns '' when there is nothing useful to add.
+ */
+export function misplacedInputHint(message: string, passed: RunInputFlags): string {
+  const slots = [
+    { key: 'queryParams', flag: '--query', fileFlag: '--query-file', label: 'query parameter', used: passed.query },
+    { key: 'pathParams', flag: '--path', fileFlag: '--path-file', label: 'path parameter', used: passed.path },
+    { key: 'body', flag: '-i', fileFlag: '-f', label: 'body field', used: passed.body },
+  ];
+  for (const slot of slots) {
+    if (slot.used) continue;
+    // Only a root slot: `body.queryParams.q` is a body field, not a query one.
+    const m = new RegExp(`(?:^|[^\\w.])${slot.key}\\.([\\w-]+(?:\\.[\\w-]+)*)`).exec(message);
+    if (!m) continue;
+    const field = m[1]!;
+    // `address.city` is a nested field: show {"address": {"city": ...}}.
+    const example = field.split('.').reduceRight((inner, key) => `{"${key}": ${inner}}`, '...');
+    const where = passed.body && slot.key !== 'body'
+      ? ' (-i is the request body, not query or path parameters)'
+      : '';
+    return (
+      `Hint: "${field}" is a ${slot.label} for this endpoint. ` +
+      `Pass it with ${slot.flag} '${example}' (or ${slot.fileFlag})${where}. ` +
+      'Run "monid inspect" to see which flag each field belongs to.'
+    );
+  }
+  return '';
+}
