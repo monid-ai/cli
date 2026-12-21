@@ -199,7 +199,7 @@ export const runCommand = new Command()
         } else {
           failSpinner(`Run failed: ${result.runId}`);
         }
-        formatRunDetail(result);
+        formatRunDetail(result, { outputFile: output });
       }
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
