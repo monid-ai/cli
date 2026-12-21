@@ -226,7 +226,7 @@ Most commands accept `-j/--json` for machine-readable JSON output.
 
 ## Workflow
 
-**On Windows Git Bash, set `export MSYS_NO_PATHCONV=1` once at the start of the session, before any command below.** Git Bash rewrites any argument that starts with `/` into a Windows path, so `-e /web/scrape/markdown` arrives mangled (`inspect`/`run` then fail with "Endpoint not found"). Every `-e` value starts with `/`, so this affects nearly every command. With the variable set, Git Bash no longer converts file paths either, so give `-o` and `-f` a relative path (`-o out.json`) or a Windows one (`-o C:/Users/me/out.json`), not `-o /tmp/out.json`. If `monid` then fails with `Cannot find module C:\c\Users\…`, run the installed script directly instead: `node "$(npm root -g)/@monid-ai/cli/dist/index.js" <args>`. See [Troubleshooting](#troubleshooting).
+**On Windows Git Bash, commands work as written.** Git Bash rewrites any argument that starts with `/` into a Windows path (`-e /web/scrape/markdown` arrives as `C:/Program Files/Git/web/scrape/markdown`); `monid` undoes that for `-e`, and maps `/c/…` and `/tmp/…` in `-o`, `--save` and `-f` to `C:/…` and the Windows temp dir. If you still get "Endpoint not found" (Git installed somewhere unusual), `monid` says so; then `export MSYS_NO_PATHCONV=1` once at the start of the session. To be safe on any shell, give `-o` and `-f` a relative path (`-o out.json`) or a Windows one (`-o C:/Users/me/out.json`). If `monid` fails with `Cannot find module C:\c\Users\…`, run the installed script directly instead: `node "$(npm root -g)/@monid-ai/cli/dist/index.js" <args>`. See [Troubleshooting](#troubleshooting).
 
 The standard workflow is: generate session ID → discover → inspect → run → poll → (check balance).
 
@@ -617,7 +617,13 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **"Polling timed out after Ns"** — `--wait` ran out of time; the run is still going. The error shows the run ID; continue with `monid runs get -r <runId>`.
 
-**"Endpoint not found" on Windows Git Bash** — set `MSYS_NO_PATHCONV=1` up front (see [Workflow](#workflow)). Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
+**"Endpoint not found" on Windows Git Bash** — Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. `monid` undoes this when it can tell where Git is installed; otherwise it stops with "looks like a path Git Bash rewrote". Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
+
+**Behind an HTTPS proxy** (`ENOTFOUND` / `ETIMEDOUT` on `discover` while `HTTPS_PROXY` is set) — `monid` uses `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` by itself on Node 22.21+ and 24+. On older Node it cannot; upgrade Node (and see the hint under the error).
+
+**`EPERM` / `EACCES` on `~/.config/monid`** — commands that only read (`discover`, `inspect`, `run`, `balance`, `keys list`) do not write the config dir. `monid keys add` must write it; if your sandbox does not allow that, point the config somewhere writable for every `monid` command: `export XDG_CONFIG_HOME="$PWD/.monid-config"` (the files then live in `$XDG_CONFIG_HOME/monid/`; keep that folder out of version control: it holds the API key).
+
+**"monid needs Node.js 20 or newer"** — install a current Node LTS, then `npm install -g @monid-ai/cli`. If `monid` is missing from `PATH` after an upgrade, `npm prefix -g` shows where npm installs global commands: put its `bin` (Windows: the prefix itself) on `PATH`.
 
 **`Invalid JSON input` / `Invalid JSON for --query` on Windows PowerShell** — Windows PowerShell 5.1 strips the double quotes inside an argument when it starts a native program, so `-i '{"q": "ai"}'` reaches `monid` as `{q: ai}`. Two fixes:
 

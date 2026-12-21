@@ -16,6 +16,7 @@ import {
 import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
+import { endpointOption, filePathOption } from '../utils/msys.js';
 
 export const runCommand = new Command()
   .name('run')
@@ -25,14 +26,15 @@ export const runCommand = new Command()
   })
   .option('-e, --endpoint <endpoint:string>', 'Endpoint name.', {
     required: true,
+    value: endpointOption,
   })
   .option('-i, --input <input:string>', 'Body input JSON string.')
-  .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.')
+  .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.', { value: filePathOption })
   .option('--query <query:string>', 'Query parameters JSON string.')
   .option('--path <path:string>', 'Path parameters JSON string.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
-  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.')
-  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
