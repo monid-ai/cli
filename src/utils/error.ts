@@ -1,8 +1,15 @@
 import chalk from 'chalk';
 import { WEB_BASE_URL } from '../config/constants.js';
 import { PollTimeoutError } from './poll.js';
-import { saveRun } from '../output/format.js';
-import { isTerminalRunStatus, type RunStatus, type TopupHints } from '../api/types.js';
+import { formatHints, saveRun } from '../output/format.js';
+import { isTerminalRunStatus, type RunStatus } from '../api/types.js';
+
+/** A 429's rate-limit headers, as numbers (`RateLimit-Limit` → `limit`, ...). */
+export interface RateLimitDetails {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+}
 
 /** What a failed call knows beyond its HTTP status. */
 export interface RunErrorContext {
@@ -17,8 +24,20 @@ export interface RunErrorContext {
    * API's 429 never names the rule that fired; the CLI knows the call.
    */
   limitedOn?: string;
-  /** Funding hints from a 402 body (`topup`), when the API sent them. */
-  topup?: TopupHints;
+  /**
+   * A 429's `RateLimit-Limit` / `-Remaining` / `-Reset` headers, as numbers.
+   * Only the values the server sent as numbers are present.
+   */
+  rateLimit?: RateLimitDetails;
+  /** The error body's `hints`: what to do next, rendered for the CLI. */
+  hints?: Record<string, unknown>;
+  /**
+   * The `Idempotency-Key` a `monid run` sent. When the failure left it
+   * unknown whether the run was created (no response, a gateway 504),
+   * repeating the command with this key returns that run instead of
+   * starting — and charging — a second one.
+   */
+  idempotencyKey?: string;
 }
 
 export class MonidError extends Error {
@@ -28,7 +47,9 @@ export class MonidError extends Error {
   status?: string;
   retryAfterSec?: number;
   limitedOn?: string;
-  topup?: TopupHints;
+  rateLimit?: RateLimitDetails;
+  hints?: Record<string, unknown>;
+  idempotencyKey?: string;
 
   constructor(
     code: string,
@@ -44,23 +65,43 @@ export class MonidError extends Error {
     this.status = context?.status;
     this.retryAfterSec = context?.retryAfterSec;
     this.limitedOn = context?.limitedOn;
-    this.topup = context?.topup;
+    this.rateLimit = context?.rateLimit;
+    this.hints = context?.hints;
+    this.idempotencyKey = context?.idempotencyKey;
   }
 }
 
 /**
- * The 402 message: the server's own text (it names the shortfall and the
- * right dashboard for this environment), plus the CLI command that creates a
- * checkout link when the key may (`topup.stripe` is only sent then).
+ * The 402 message: the server's own text (it names the shortfall). How to
+ * top up is the API's `top up the wallet` hint, printed under it — ONE
+ * action, chosen by the key's scope — so the message adds none of its own.
+ * Only a body with no message (a gateway page) gets the dashboard link.
  */
 export function insufficientFundsMessage(err: MonidError): string {
-  const dashboard = err.topup?.dashboard ?? `${WEB_BASE_URL}/wallet`;
-  const base = err.message && err.message !== 'HTTP 402'
-    ? err.message
-    : `Not enough wallet balance. Top up at ${dashboard}.`;
-  return err.topup?.stripe
-    ? `${base}\n  Or run: monid topup -a <AMOUNT>  (prints a checkout link to pay)`
-    : base;
+  if (err.message && err.message !== 'HTTP 402') return err.message;
+  // No message, but the hint names the action: don't add a second one.
+  return err.hints?.['top up the wallet']
+    ? 'Not enough wallet balance.'
+    : `Not enough wallet balance. Top up at ${WEB_BASE_URL}/wallet.`;
+}
+
+/**
+ * A promo code the workspace (or user) already redeemed: the server's text,
+ * plus what to do next. `wallet promo-codes list` can omit a signup credit
+ * granted at signup, so "already redeemed" is the authoritative answer and
+ * the credit is not to be retried.
+ */
+export function alreadyRedeemedMessage(err: MonidError): string {
+  if (
+    err.code !== 'PROMO_CODE_REDEEMED_BY_WORKSPACE' &&
+    err.code !== 'PROMO_CODE_REDEEMED_BY_USER'
+  ) {
+    return err.message;
+  }
+  return (
+    `${err.message}\n  The credit is already granted, so there is nothing more to redeem.` +
+    ` "monid wallet promo-codes list" may not show it.`
+  );
 }
 
 /** `Rate limited on tinyfish /search. Retry after 37s.` */
@@ -80,6 +121,7 @@ export function withRunContext(err: unknown, context: RunErrorContext): MonidErr
   if (err instanceof MonidError) {
     err.runId ??= context.runId;
     err.status ??= context.status;
+    err.idempotencyKey ??= context.idempotencyKey;
     return err;
   }
   const message = err instanceof Error ? err.message : String(err);
@@ -102,9 +144,15 @@ export function friendlyMessage(err: MonidError): string {
     case 402:
       return insufficientFundsMessage(err);
     case 403:
-      return `Access denied: ${serverMsg}`;
+      // Keys made before a scope existed lack it (`usage:read` for `monid
+      // spend`), and the API sends no next step, so name one.
+      return err.code === 'INSUFFICIENT_SCOPE'
+        ? `Access denied: ${serverMsg}. Create a key that has it at ${WEB_BASE_URL}/access/api-keys, then add and use it with "monid keys add -l <label> -k <key>" and "monid keys activate -l <label>".`
+        : `Access denied: ${serverMsg}`;
     case 404:
       return `Not found: ${serverMsg}`;
+    case 409:
+      return alreadyRedeemedMessage(err);
     case 429:
       return rateLimitedMessage(err);
     default:
@@ -115,6 +163,18 @@ export function friendlyMessage(err: MonidError): string {
       }
       return serverMsg;
   }
+}
+
+/** A `monid run` failure that leaves it unknown whether the run was created. */
+function runMayExist(err: unknown, code: string): boolean {
+  const status = err instanceof MonidError ? err.statusCode : undefined;
+  return (
+    code === 'NETWORK_ERROR' ||
+    code === 'IDEMPOTENCY_KEY_IN_USE' ||
+    // A 2xx the CLI could not read: the run was probably created.
+    code === 'INVALID_RESPONSE' ||
+    (status !== undefined && status >= 500)
+  );
 }
 
 /**
@@ -147,6 +207,23 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   const out: Record<string, unknown> = { code, message };
   if (context.runId) out.runId = context.runId;
   if (context.status) out.status = context.status;
+  // Pacing details are for scripts: they must not have to parse the message
+  // to learn how long to wait or which limit fired. `retryAfterSeconds` is
+  // flat because it is the one value a script acts on (a 429, or a 503 while
+  // a workspace is provisioning); the rest of a 429 sits in `rateLimit`.
+  if (context.retryAfterSec !== undefined) out.retryAfterSeconds = context.retryAfterSec;
+  if (code === 'RATE_LIMITED') {
+    const rateLimit = {
+      ...(context.limitedOn ? { on: context.limitedOn } : {}),
+      ...context.rateLimit,
+    };
+    if (Object.keys(rateLimit).length > 0) out.rateLimit = rateLimit;
+  }
+  if (context.hints) out.hints = context.hints;
+  // Only where it is the way back to a run whose fate is unknown.
+  if (context.idempotencyKey && !context.runId && runMayExist(err, code)) {
+    out.idempotencyKey = context.idempotencyKey;
+  }
 
   if (json) {
     const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };
@@ -171,13 +248,31 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
           : `  Inspect it with: monid runs get -r ${context.runId}`,
       ),
     );
+  } else if (out.idempotencyKey) {
+    // No run id came back, but the run may exist (the edge gave up on a slow
+    // sync run, the socket dropped). The key gets it back without a new charge.
+    console.error(`  Idempotency key: ${context.idempotencyKey}`);
+    if (code !== 'NETWORK_ERROR') {
+      const wait = context.retryAfterSec !== undefined ? `Wait ${context.retryAfterSec}s, then repeat` : 'Repeat';
+      console.error(
+        chalk.gray(
+          `  The run may still have been created. ${wait} the same command with --idempotency-key '${context.idempotencyKey}' to get it without a second charge.`,
+        ),
+      );
+    }
   }
 
-  if (code === 'AUTH_FAILED') {
+  // AUTH_FAILED: the CLI's own "no key configured"; UNAUTHENTICATED: the
+  // API rejected the key.
+  if (code === 'AUTH_FAILED' || code === 'UNAUTHENTICATED') {
     console.error(
       chalk.gray("  Run 'monid keys add' to configure an API key."),
     );
   }
+
+  // The API's next-step hints, under the message — on stderr, so a piped
+  // stdout stays clean.
+  formatHints(context.hints, console.error);
 
   if (savePath) saveRun({ error: out }, savePath);
   process.exitCode = 1;
