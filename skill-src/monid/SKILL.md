@@ -613,7 +613,9 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **Run status BLOCKED** — A workspace control stopped the run before it executed: not enough wallet balance, a budget, or a run cap. The `Blocking Controls` section of the run output (`controls` with `-j`) shows which control triggered. Retrying as-is will block again until it is resolved — for the wallet, follow the `top up the wallet` hint; rerun only once the user has paid. For a budget or run cap, the user can raise it on the dashboard (https://app.monid.ai), or wait for a budget window to reset.
 
-**"Network request failed …"** — The connection dropped. Reads (`discover`, `inspect`, `runs get`) were already retried, so try again shortly. For `monid run`, the run may or may not have been created: **check `monid runs list` before running again** so the user is not charged twice.
+**"Network request failed …"** — The connection dropped. Reads (`discover`, `inspect`, `runs get`) were already retried, so try again shortly. `monid run` sends an idempotency key and already retried with it. Those retries never create a second run. The run may or may not exist: **repeat the same command with the `--idempotency-key` the error shows** (`error.idempotencyKey` with `--json`). You get that run back, not a second charge. Without the key, check `monid runs list` before running again.
+
+**HTTP 502/503/504 on `monid run` with no run ID** (`Something went wrong…` followed by `Idempotency key: …`) — the gateway gave up waiting for a slow synchronous run or a busy API. The CLI already retried with the same key. The run may still have been created and may finish. Repeat the same command with `--idempotency-key '<key>'` (same input) to get it without paying twice. For many parallel runs, give each call its own key, for example `--idempotency-key job-42`, so you can safely repeat any call that fails.
 
 **"Polling timed out after Ns"** — `--wait` ran out of time; the run is still going. The error shows the run ID; continue with `monid runs get -r <runId>`.
 

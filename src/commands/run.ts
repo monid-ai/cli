@@ -18,6 +18,11 @@ import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
 import { endpointOption, filePathOption } from '../utils/msys.js';
 
+/** A fresh `Idempotency-Key` for one `monid run` call. */
+export function newIdempotencyKey(): string {
+  return `cli-${crypto.randomUUID()}`;
+}
+
 export const runCommand = new Command()
   .name('run')
   .description('Execute a data endpoint and retrieve results.')
@@ -35,6 +40,10 @@ export const runCommand = new Command()
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
+  .option(
+    '--idempotency-key <key:string>',
+    'Idempotency key for this run (default: a new one per call). Repeat a call with the same key and input to get the same run instead of a new, separately charged one.',
+  )
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
@@ -42,6 +51,12 @@ export const runCommand = new Command()
     const inputFile = options.inputFile as string | undefined;
     const queryRaw = options.query as string | undefined;
     const pathRaw = options.path as string | undefined;
+    // Every run carries a key, so the CLI can safely repeat a POST /v1/run
+    // whose answer it never saw (socket drop, the edge's 504 on a slow sync
+    // run): the repeat returns the same run, not a second charge. Printed on
+    // such a failure so the caller can recover it the same way.
+    const idempotencyKey =
+      (options.idempotencyKey as string | undefined) ?? newIdempotencyKey();
 
     // Set as soon as the server has created a run, so a later failure
     // (a poll error, a --wait timeout) can still say which run to resume.
@@ -99,7 +114,9 @@ export const runCommand = new Command()
       }
 
       // Fire the run
-      const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams);
+      const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams, {
+        idempotencyKey,
+      });
       const runAnsweredAt = Date.now();
       // The run call's quota, `reset` counted from the moment it is printed:
       // a --json -o download can take a while after the run answered.
@@ -243,6 +260,8 @@ export const runCommand = new Command()
             ? (err.lastResult as RunDetailResponse).status
             : createdRun.status;
         err = withRunContext(err, { runId: createdRun.runId, status });
+      } else if (err instanceof MonidError) {
+        err = withRunContext(err, { idempotencyKey });
       }
       handleError(err, json, savedRun ? undefined : save);
     }
