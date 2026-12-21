@@ -186,6 +186,7 @@ export const runCommand = new Command()
         const timeoutMs =
           typeof wait === 'number' ? wait * 1000 : 300_000;
 
+        const pollStartedAt = Date.now();
         try {
           result = await pollUntilDone<RunDetailResponse>(
             async () => {
@@ -201,7 +202,8 @@ export const runCommand = new Command()
           // back its last state and how to resume, and exit 0.
           if (!(err instanceof PollTimeoutError)) throw err;
           result = err.lastResult as RunDetailResponse;
-          waitedSec = Math.round(timeoutMs / 1000);
+          // The time actually waited, which a last backoff can stretch.
+          waitedSec = Math.round((Date.now() - pollStartedAt) / 1000);
         }
         // The poll's answer carries no quota; keep what the run call left,
         // with `reset` still counted from now rather than from the run call.

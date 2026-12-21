@@ -61,6 +61,7 @@ export const runsGetCommand = new Command()
           updateSpinner(`Waiting for run ${runId}...`);
         }
 
+        const pollStartedAt = Date.now();
         try {
           result = await pollUntilDone<RunDetailResponse>(
             () => api.getRun(id),
@@ -70,7 +71,8 @@ export const runsGetCommand = new Command()
         } catch (err) {
           if (!(err instanceof PollTimeoutError)) throw err;
           result = err.lastResult as RunDetailResponse;
-          waitedSec = Math.round(timeoutMs / 1000);
+          // The time actually waited, which a last backoff can stretch.
+          waitedSec = Math.round((Date.now() - pollStartedAt) / 1000);
         }
       } else {
         result = await api.getRun(id);
