@@ -32,7 +32,10 @@ export async function pollUntilDone<T>(
       throw new PollTimeoutError(timeoutMs, result);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    // Never sleep past the deadline. The poll after this sleep then happens
+    // at the deadline at the latest: a run that finished just in time is
+    // still reported, and nothing is sent after the wait is over.
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, timeoutMs - elapsed)));
     delay = Math.min(delay * 1.5, maxDelay);
   }
 }

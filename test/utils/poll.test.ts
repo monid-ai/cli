@@ -51,4 +51,27 @@ describe('pollUntilDone', () => {
     expect((err as PollTimeoutError<{ status: string }>).lastResult.status).toBe('RUNNING');
     expect((err as Error).message).toBe('Polling timed out after 0s');
   });
+  it('does not sleep past the deadline, and checks once more at it', async () => {
+    let calls = 0;
+    const fn = async () => { calls++; return { status: 'RUNNING' }; };
+    const start = Date.now();
+    const err = await pollUntilDone(fn, (r) => r.status === 'COMPLETED', 100)
+      .then(() => null, (e: unknown) => e);
+    // Before: a full 1 s backoff, then one more request after the deadline.
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(err).toBeInstanceOf(PollTimeoutError);
+    expect((err as PollTimeoutError<{ status: string }>).lastResult.status).toBe('RUNNING');
+    expect(calls).toBe(2);
+  });
+
+  it('reports a run that finished just before the deadline', async () => {
+    let calls = 0;
+    const result = await pollUntilDone(
+      async () => ({ status: ++calls >= 2 ? 'COMPLETED' : 'RUNNING' }),
+      (r) => r.status === 'COMPLETED',
+      100,
+    );
+    expect(result.status).toBe('COMPLETED');
+  });
+
 });
