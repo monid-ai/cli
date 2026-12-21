@@ -134,7 +134,11 @@ export function friendlyMessage(err: MonidError): string {
     case 402:
       return insufficientFundsMessage(err);
     case 403:
-      return `Access denied: ${serverMsg}`;
+      // Keys made before a scope existed lack it (`usage:read` for `monid
+      // spend`), and the API sends no next step, so name one.
+      return err.code === 'INSUFFICIENT_SCOPE'
+        ? `Access denied: ${serverMsg}. Create a key that has it at ${WEB_BASE_URL}/access/api-keys, then add and use it with "monid keys add -l <label> -k <key>" and "monid keys activate -l <label>".`
+        : `Access denied: ${serverMsg}`;
     case 404:
       return `Not found: ${serverMsg}`;
     case 409:
