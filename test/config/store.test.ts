@@ -9,6 +9,8 @@ function memFs(
     /** Temp-file writes fail with this code after leaving a partial file. */
     failTempWrite?: string;
     refuseChmod?: boolean;
+    /** Symlinks: link path -> target path. */
+    links?: Record<string, string>;
   } = {},
 ) {
   const files = new Map<string, string>();
@@ -45,6 +47,11 @@ function memFs(
       if (!files.has(p)) throw err('ENOENT');
       if (opts.refuseChmod) throw err('EPERM');
       modes.set(p, m);
+    },
+    realpathSync: (p) => {
+      const real = opts.links?.[p] ?? p;
+      if (!files.has(real)) throw err('ENOENT');
+      return real;
     },
     statSync: (p) => {
       if (!files.has(p)) throw err('ENOENT');
@@ -138,5 +145,16 @@ describe('YamlStore', () => {
     files.set(s.path, 'a: old\n');
     s.set('a', 'new');
     expect(calls.some((c) => c.startsWith('chmod '))).toBe(false);
+  });
+
+  it('updates the target of a symlinked file instead of replacing the link', () => {
+    const links: Record<string, string> = {};
+    const { io, files } = memFs({ links });
+    const s = new YamlStore<S>('/cfg', 'config', 0o600, io);
+    links[s.path] = '/dotfiles/monid-config.yaml';
+    files.set('/dotfiles/monid-config.yaml', 'a: old\n');
+    s.set('a', 'new');
+    expect(files.get('/dotfiles/monid-config.yaml')).toBe('a: new\n');
+    expect(files.has(s.path)).toBe(false);
   });
 });

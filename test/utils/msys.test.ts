@@ -51,6 +51,11 @@ describe('fromMsysPath', () => {
     expect(fromMsysPath('/home/../c/x.json', gitBash, tmp)).toBe('C:/x.json');
   });
 
+  it('maps /tmp to TMP before TEMP, as Git Bash mounts it', () => {
+    const env = { ...gitBash.env, TMP: 'C:\\Temp\\tmp', TEMP: 'C:\\Temp\\temp' };
+    expect(fromMsysPath('/tmp/out.json', { ...gitBash, env })).toBe('C:/Temp/tmp/out.json');
+  });
+
   it('maps other absolute paths under the MSYS root', () => {
     expect(fromMsysPath('/home/me/out.json', gitBash, tmp)).toBe('D:/Tools/Git/home/me/out.json');
   });

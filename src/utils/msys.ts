@@ -69,7 +69,13 @@ export function fromMsysEndpoint(endpoint: string, ctx: MsysContext = defaultCon
  *   /other/x       ->  <MSYS root>/other/x
  * Anything else is returned unchanged.
  */
-export function fromMsysPath(path: string, ctx: MsysContext = defaultContext(), tmp: () => string = tmpdir): string {
+export function fromMsysPath(
+  path: string,
+  ctx: MsysContext = defaultContext(),
+  // Git Bash mounts /tmp where Windows' GetTempPathW points: TMP before
+  // TEMP. Node's tmpdir() checks TEMP first, so read them in that order.
+  tmp: () => string = () => ctx.env.TMP || ctx.env.TEMP || tmpdir(),
+): string {
   if (ctx.platform !== 'win32' || !ctx.env.MSYSTEM) return path;
   if (!path.startsWith('/') || path.startsWith('//')) return path;
   // MSYS resolves `.` and `..` before it picks a mount: `/./c/x` is `/c/x`.

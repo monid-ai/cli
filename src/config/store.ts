@@ -12,6 +12,7 @@ export interface StoreFs {
   rmSync: (path: string, opts: { force: true }) => void;
   chmodSync: (path: string, mode: number) => void;
   statSync: (path: string) => { mode: number };
+  realpathSync: (path: string) => string;
 }
 
 // Looked up on each call (not bound at import) so tests can stand in for a
@@ -24,6 +25,7 @@ const realFs: StoreFs = {
   rmSync: (p, o) => fs.rmSync(p, o),
   chmodSync: (p, m) => fs.chmodSync(p, m),
   statSync: (p) => fs.statSync(p),
+  realpathSync: (p) => fs.realpathSync(p),
 };
 
 /**
@@ -85,24 +87,27 @@ export class YamlStore<T extends object> {
   private write(data: string): void {
     const io = this.io;
     io.mkdirSync(dirname(this.path), { recursive: true });
+    // A symlinked config file (dotfiles managed elsewhere) is updated where
+    // it points; renaming over the link itself would replace it.
+    const target = this.realPath();
 
-    const tmp = `${this.path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+    const tmp = `${target}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       try {
         io.writeFileSync(tmp, data, { mode: this.mode });
       } catch (err) {
         // The dir refuses new files but the file itself may be writable.
         if (!refused(err)) throw err;
-        this.writeInPlace(data);
+        this.writeInPlace(target, data);
         return;
       }
       try {
-        io.renameSync(tmp, this.path);
+        io.renameSync(tmp, target);
         return;
       } catch (err) {
         if (!refused(err)) throw err;
       }
-      this.writeInPlace(data);
+      this.writeInPlace(target, data);
     } finally {
       // Covers a temp file left half written by a failed write, too.
       try {
@@ -113,26 +118,35 @@ export class YamlStore<T extends object> {
     }
   }
 
+  /** `path` with symlinks resolved; `path` itself when it does not exist yet. */
+  private realPath(): string {
+    try {
+      return this.io.realpathSync(this.path);
+    } catch {
+      return this.path;
+    }
+  }
+
   /**
    * The fallback when a temp file or a rename is refused. `writeFileSync`
    * applies `mode` only to a file it creates, so tighten an existing file
    * first: an older credentials file may be world-readable, and the key must
    * not be written into it as it is.
    */
-  private writeInPlace(data: string): void {
+  private writeInPlace(target: string, data: string): void {
     const io = this.io;
     const restricted = (this.mode & 0o077) === 0;
     if (restricted && process.platform !== 'win32') {
       try {
-        io.chmodSync(this.path, this.mode);
+        io.chmodSync(target, this.mode);
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         // No file yet: writeFileSync creates it with `mode`. Otherwise go on
         // only if the file is already no more open than `mode`.
-        if (code !== 'ENOENT' && (io.statSync(this.path).mode & 0o077) !== 0) throw err;
+        if (code !== 'ENOENT' && (io.statSync(target).mode & 0o077) !== 0) throw err;
       }
     }
-    io.writeFileSync(this.path, data, { mode: this.mode });
+    io.writeFileSync(target, data, { mode: this.mode });
   }
 }
 
