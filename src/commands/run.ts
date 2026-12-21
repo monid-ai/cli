@@ -99,6 +99,12 @@ export const runCommand = new Command()
       // Fire the run
       const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams);
       const runAnsweredAt = Date.now();
+      // The run call's quota, `reset` counted from the moment it is printed:
+      // a --json -o download can take a while after the run answered.
+      const quotaNow = <D extends object>(doc: D): D =>
+        runRes.rateLimit && 'rateLimit' in doc
+          ? { ...doc, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) }
+          : doc;
       createdRun = { runId: runRes.runId, status: runRes.status };
 
       // Check if the run completed synchronously
@@ -109,7 +115,7 @@ export const runCommand = new Command()
         const updateInfo = await config.getUpdateInfo();
         if (json) {
           const doc = save ? saveRun(runRes, save, true) : runRes;
-          const saved = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+          const saved = quotaNow(output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc);
           const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
           console.log(JSON.stringify(out, null, 2));
         } else {
@@ -144,6 +150,8 @@ export const runCommand = new Command()
 
       // Get the final result - either the sync response or poll for it
       let result: RunDetailResponse;
+      // Whether `result.rateLimit` is the run call's (re-dated on --json print).
+      let quotaFromRunCall = isTerminal;
       
       if (isTerminal) {
         // Already complete - treat runRes as the full detail response
@@ -170,6 +178,7 @@ export const runCommand = new Command()
         // with `reset` still counted from now rather than from the run call.
         if (runRes.rateLimit && result.rateLimit === undefined) {
           result = { ...result, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) };
+          quotaFromRunCall = true;
         }
       }
 
@@ -182,7 +191,8 @@ export const runCommand = new Command()
 
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
-        const saved = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+        const written = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+        const saved = quotaFromRunCall ? quotaNow(written) : written;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
