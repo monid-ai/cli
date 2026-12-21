@@ -15,7 +15,7 @@ import {
 } from '../output/spinner.js';
 import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
-import { isTerminalRunStatus, type RunDetailResponse } from '../api/types.js';
+import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
 
 export const runCommand = new Command()
   .name('run')
@@ -98,6 +98,7 @@ export const runCommand = new Command()
 
       // Fire the run
       const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams);
+      const runAnsweredAt = Date.now();
       createdRun = { runId: runRes.runId, status: runRes.status };
 
       // Check if the run completed synchronously
@@ -165,9 +166,10 @@ export const runCommand = new Command()
           (r) => isTerminalRunStatus(r.status),
           timeoutMs,
         );
-        // The poll's answer carries no quota; keep what the run call left.
+        // The poll's answer carries no quota; keep what the run call left,
+        // with `reset` still counted from now rather than from the run call.
         if (runRes.rateLimit && result.rateLimit === undefined) {
-          result = { ...result, rateLimit: runRes.rateLimit };
+          result = { ...result, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) };
         }
       }
 
@@ -233,3 +235,12 @@ export const runCommand = new Command()
       handleError(err, json, savedRun ? undefined : save);
     }
   });
+
+/**
+ * A run call's quota, `elapsedMs` later: `reset` is seconds from now, so the
+ * time spent waiting comes off it (never below 0, the quota is back by then).
+ */
+export function carryRateLimit(rl: RunRateLimit, elapsedMs: number): RunRateLimit {
+  if (rl.reset === undefined) return rl;
+  return { ...rl, reset: Math.max(0, rl.reset - Math.floor(elapsedMs / 1000)) };
+}

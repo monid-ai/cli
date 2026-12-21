@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { carryRateLimit } from '../../src/commands/run.js';
+
 const ENTRY = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
 
 // The sync POST /v1/run answer under test, set per case.
@@ -206,10 +208,20 @@ describe('monid run: remaining quota from RateLimit-* headers', () => {
         '--json',
       );
       expect(code).toBe(0);
-      expect(JSON.parse(out).rateLimit).toEqual({ limit: 50, remaining: 49, reset: 1680 });
+      const { reset, ...rest } = JSON.parse(out).rateLimit;
+      expect(rest).toEqual({ limit: 50, remaining: 49 });
+      // `reset` is seconds from now: the time spent waiting comes off it.
+      expect(reset).toBeLessThanOrEqual(1680);
+      expect(reset).toBeGreaterThan(1670);
     } finally {
       pollReply = undefined;
     }
+  });
+
+  it('carryRateLimit takes the time waited off reset, never below 0', () => {
+    expect(carryRateLimit({ limit: 50, remaining: 49, reset: 30 }, 90_000)).toEqual({ limit: 50, remaining: 49, reset: 0 });
+    expect(carryRateLimit({ limit: 50, remaining: 49, reset: 1680 }, 61_500)).toEqual({ limit: 50, remaining: 49, reset: 1619 });
+    expect(carryRateLimit({ remaining: 3 }, 5_000)).toEqual({ remaining: 3 });
   });
 
   it('no headers → no rateLimit field and no line', async () => {
