@@ -109,6 +109,9 @@ describe('misplacedInputHint', () => {
     expect(misplacedInputHint('pathParams.id required', none)).toContain('--path');
     expect(misplacedInputHint('body.url required', none)).toContain("-i '");
   });
+  it('builds a nested example for a dotted field', () => {
+    expect(misplacedInputHint('body.address.city required', none)).toContain(`-i '{"address": {"city": ...}}'`);
+  });
   it('is empty when the flag was passed or the message names no slot', () => {
     expect(misplacedInputHint('queryParams.q required', { ...none, query: true })).toBe('');
     expect(misplacedInputHint('something else', none)).toBe('');
@@ -118,6 +121,10 @@ describe('misplacedInputHint', () => {
 describe('invalidBodyJsonMessage', () => {
   it('points an existing file at -f', () => {
     expect(invalidBodyJsonMessage('in.json', true)).toContain('-f in.json');
+  });
+  it('quotes a file name the shell would split', () => {
+    expect(invalidBodyJsonMessage('request body.json', true)).toContain("-f 'request body.json'");
+    expect(invalidBodyJsonMessage("it's.json", true)).toContain("-f 'it'\\''s.json'");
   });
   it('leaves malformed inline JSON alone', () => {
     expect(invalidBodyJsonMessage('{bad', false)).not.toContain('-f');

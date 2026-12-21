@@ -214,11 +214,23 @@ export function misplacedInputHint(message: string, passed: RunInputFlags): stri
       : '';
     return (
       `Hint: "${field}" is a ${slot.label} for this endpoint. ` +
-      `Pass it with ${slot.flag} '{"${field}": ...}'${where}. ` +
+      `Pass it with ${slot.flag} '${nestedExample(field)}'${where}. ` +
       `Run "monid inspect" to see which flag each field belongs to.`
     );
   }
   return '';
+}
+
+/** `address.city` -> `{"address": {"city": ...}}`: the body is sent as is, so a flat dotted key would not build the object. */
+function nestedExample(field: string): string {
+  return field
+    .split('.')
+    .reduceRight((inner, key) => `{"${key}": ${inner}}`, '...');
+}
+
+/** A path as one shell word: unchanged when safe, otherwise single-quoted. */
+function shellWord(value: string): string {
+  return /^[\w./:@%+=,-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /** `-i` takes a JSON string; say so, and point at -f when it looks like a file. */
@@ -226,7 +238,7 @@ export function invalidBodyJsonMessage(input: string, fileExists: boolean): stri
   const base = 'Invalid JSON input. Use -i \'{"key": "value"}\' format.';
   const looksJson = /^\s*[{[]/.test(input);
   if (fileExists) {
-    return `${base}\n  "${input}" is a file: -i takes the JSON itself. Read it with -f ${input} (--input-file).`;
+    return `${base}\n  "${input}" is a file: -i takes the JSON itself. Read it with -f ${shellWord(input)} (--input-file).`;
   }
   if (!looksJson) {
     return `${base}\n  To read the body from a file, use -f <path> (--input-file).`;
