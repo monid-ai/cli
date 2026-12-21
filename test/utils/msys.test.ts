@@ -45,6 +45,12 @@ describe('fromMsysPath', () => {
     expect(fromMsysPath('/tmp/out.json', gitBash, tmp)).toBe('C:/Users/me/AppData/Local/Temp/out.json');
   });
 
+  it('resolves . and .. before picking the mount, as MSYS does', () => {
+    expect(fromMsysPath('/./c/Users/me/in.json', gitBash, tmp)).toBe('C:/Users/me/in.json');
+    expect(fromMsysPath('/./tmp/out.json', gitBash, tmp)).toBe('C:/Users/me/AppData/Local/Temp/out.json');
+    expect(fromMsysPath('/home/../c/x.json', gitBash, tmp)).toBe('C:/x.json');
+  });
+
   it('maps other absolute paths under the MSYS root', () => {
     expect(fromMsysPath('/home/me/out.json', gitBash, tmp)).toBe('D:/Tools/Git/home/me/out.json');
   });

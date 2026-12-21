@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { posix } from 'node:path';
 import { ValidationError } from '@cliffy/command';
 
 /**
@@ -71,6 +72,8 @@ export function fromMsysEndpoint(endpoint: string, ctx: MsysContext = defaultCon
 export function fromMsysPath(path: string, ctx: MsysContext = defaultContext(), tmp: () => string = tmpdir): string {
   if (ctx.platform !== 'win32' || !ctx.env.MSYSTEM) return path;
   if (!path.startsWith('/') || path.startsWith('//')) return path;
+  // MSYS resolves `.` and `..` before it picks a mount: `/./c/x` is `/c/x`.
+  path = posix.normalize(path);
 
   const drive = /^\/([A-Za-z])(\/.*)?$/.exec(path);
   if (drive) return `${drive[1].toUpperCase()}:${drive[2] ?? '/'}`;

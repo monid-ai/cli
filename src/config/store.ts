@@ -10,6 +10,8 @@ export interface StoreFs {
   writeFileSync: (path: string, data: string, opts?: { mode?: number }) => void;
   renameSync: (from: string, to: string) => void;
   rmSync: (path: string, opts: { force: true }) => void;
+  chmodSync: (path: string, mode: number) => void;
+  statSync: (path: string) => { mode: number };
 }
 
 // Looked up on each call (not bound at import) so tests can stand in for a
@@ -20,6 +22,8 @@ const realFs: StoreFs = {
   writeFileSync: (p, d, o) => fs.writeFileSync(p, d, o),
   renameSync: (a, b) => fs.renameSync(a, b),
   rmSync: (p, o) => fs.rmSync(p, o),
+  chmodSync: (p, m) => fs.chmodSync(p, m),
+  statSync: (p) => fs.statSync(p),
 };
 
 /**
@@ -84,22 +88,23 @@ export class YamlStore<T extends object> {
 
     const tmp = `${this.path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
-      io.writeFileSync(tmp, data, { mode: this.mode });
-    } catch {
-      // The dir refuses new files but the file itself may be writable.
-      io.writeFileSync(this.path, data, { mode: this.mode });
-      return;
-    }
-
-    try {
-      io.renameSync(tmp, this.path);
-      return;
-    } catch {
-      // Fall through: write in place, then drop the temp file.
-    }
-    try {
-      io.writeFileSync(this.path, data, { mode: this.mode });
+      try {
+        io.writeFileSync(tmp, data, { mode: this.mode });
+      } catch (err) {
+        // The dir refuses new files but the file itself may be writable.
+        if (!refused(err)) throw err;
+        this.writeInPlace(data);
+        return;
+      }
+      try {
+        io.renameSync(tmp, this.path);
+        return;
+      } catch (err) {
+        if (!refused(err)) throw err;
+      }
+      this.writeInPlace(data);
     } finally {
+      // Covers a temp file left half written by a failed write, too.
       try {
         io.rmSync(tmp, { force: true });
       } catch {
@@ -107,4 +112,38 @@ export class YamlStore<T extends object> {
       }
     }
   }
+
+  /**
+   * The fallback when a temp file or a rename is refused. `writeFileSync`
+   * applies `mode` only to a file it creates, so tighten an existing file
+   * first: an older credentials file may be world-readable, and the key must
+   * not be written into it as it is.
+   */
+  private writeInPlace(data: string): void {
+    const io = this.io;
+    const restricted = (this.mode & 0o077) === 0;
+    if (restricted && process.platform !== 'win32') {
+      try {
+        io.chmodSync(this.path, this.mode);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        // No file yet: writeFileSync creates it with `mode`. Otherwise go on
+        // only if the file is already no more open than `mode`.
+        if (code !== 'ENOENT' && (io.statSync(this.path).mode & 0o077) !== 0) throw err;
+      }
+    }
+    io.writeFileSync(this.path, data, { mode: this.mode });
+  }
+}
+
+/**
+ * Errors a platform or sandbox raises when it refuses a new file or a
+ * rename but may still let the file itself be written. Anything else (a full
+ * disk, an I/O error) must not touch the existing file: an in-place write
+ * truncates it first, and a failed one would lose the saved keys.
+ */
+const REFUSED = new Set(['EACCES', 'EPERM', 'EBUSY', 'EXDEV']);
+
+function refused(err: unknown): boolean {
+  return REFUSED.has((err as NodeJS.ErrnoException)?.code ?? '');
 }
