@@ -87,6 +87,10 @@ describe('bootstrap stub and shipped skill agree on which one to keep', () => {
     expect(intro).toContain("Don't save this file over a Monid skill you already have");
     expect(intro).toContain('`monid skill get -o` writes the full skill');
     expect(intro).toContain('step 2 puts the full skill back');
+    // Only the download-from-monid.ai step is gone; the full skill's
+    // "run Setup when the versions differ" rule still holds.
+    expect(intro).not.toContain('no longer applies');
+    expect(intro).toContain('Only the step that downloads the skill from monid.ai is gone');
   });
 
   it('explains up front that the stub is unversioned and the shipped skill differs on purpose', () => {
