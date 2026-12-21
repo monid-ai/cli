@@ -9,7 +9,7 @@ import { startSpinner, succeedSpinner, stopSpinner } from '../../../output/spinn
 export const walletPromoCodesListCommand = new Command()
   .name('list')
   .description(
-    'List the promo codes this workspace has redeemed. The signup credit shows as "Signup credit (MONID-SIGNUP)"; one granted at signup can be missing, so redeem MONID-SIGNUP to check ("already redeemed" = it has it).',
+    'List the promo codes this workspace has redeemed. The signup credit shows as "Signup credit (MONID-SIGNUP)"; one granted at signup can be missing. Redeeming MONID-SIGNUP tells: "already redeemed" means it has it, otherwise the credit is redeemed then.',
   )
   .option('-l, --limit <limit:number>', 'Maximum number of codes to list.')
   .option('--cursor <cursor:string>', 'Pagination cursor.')

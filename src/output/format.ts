@@ -975,7 +975,8 @@ export function promoCodeLabel(kind: string, code: string): string {
  */
 export const SIGNUP_CREDIT_LIST_NOTE =
   'No signup credit is listed, but the list can miss one granted at signup. ' +
-  'To check, run "monid wallet promo-codes redeem -c MONID-SIGNUP": "already redeemed" means this workspace already has it.';
+  'To check, run "monid wallet promo-codes redeem -c MONID-SIGNUP": "already redeemed" means this workspace already has it, ' +
+  'and otherwise it redeems the credit now.';
 
 /** The `-j` output with {@link SIGNUP_CREDIT_LIST_NOTE} in `notes` when no signup credit is listed. */
 export function withSignupCreditNote(data: PromoCodesListResponse): PromoCodesListResponse {
