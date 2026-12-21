@@ -244,6 +244,20 @@ describe('monid run: remaining quota from RateLimit-* headers', () => {
     }
   });
 
+  it('a run still going when --wait runs out keeps the quota too', async () => {
+    const running = { runId: '01M4Z0C45J63GV8C76P6YJRFTK', status: 'RUNNING', provider: 'contactout', endpoint: '/v1/email/verify' };
+    pollReply = { status: 200, body: running };
+    try {
+      const { code, out } = await runWithHeaders(202, running, quotaHeaders, '-w', '1', '--json');
+      expect(code).toBe(0);
+      const doc = JSON.parse(out);
+      expect(doc.pending).toBe(true);
+      expect(doc.rateLimit.remaining).toBe(49);
+    } finally {
+      pollReply = undefined;
+    }
+  });
+
   it('carryRateLimit takes the time waited off reset, never below 0', () => {
     expect(carryRateLimit({ limit: 50, remaining: 49, reset: 30 }, 90_000)).toEqual({ limit: 50, remaining: 49, reset: 0 });
     expect(carryRateLimit({ limit: 50, remaining: 49, reset: 1680 }, 61_500)).toEqual({ limit: 50, remaining: 49, reset: 1619 });
