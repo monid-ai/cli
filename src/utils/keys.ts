@@ -9,6 +9,8 @@ export function validateApiKeyFormat(key: string): boolean {
   if (/\s/.test(key)) return false;
   const parts = key.split('_');
   if (parts.length < 3) return false;
+  // `monid_live_` (no secret) or `monid__x`: every segment must have text.
+  if (parts.some((p) => p.length === 0)) return false;
   if (parts[0] !== 'monid') return false;
   return true;
 }
