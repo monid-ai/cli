@@ -310,7 +310,7 @@ describe('formatRunDetail with an overflowed body', () => {
   function capture(run: RunDetailResponse, outputPath?: string): string {
     const spy = spyOn(console, 'log').mockImplementation(() => {});
     try {
-      formatRunDetail(run, outputPath);
+      formatRunDetail(run, { outputFile: outputPath });
       return spy.mock.calls.map((c) => c.join(' ')).join('\n');
     } finally {
       spy.mockRestore();

@@ -721,6 +721,15 @@ async function saveRunOutput(
  * JSON mode. A failed download prints a warning and exits 1 in human mode; in
  * JSON mode it throws for `writeRunOutputJson` to report.
  */
+/** Print a body `-o` could not save; a provider error body was already shown. */
+function printUnsavedBody(data: Pick<RunDetailResponse, 'providerResponse' | 'output'>): void {
+  const source = resolveOutputSource(data);
+  if (!source || source.field === 'error') return;
+  console.log();
+  console.log(chalk.bold('Output'));
+  console.log(JSON.stringify(source.body, null, 2));
+}
+
 export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
@@ -739,7 +748,11 @@ export async function writeRunOutput(
   try {
     files = await saveRunOutput(output, path, keep);
   } catch (err) {
-    if (json || !(err instanceof OutputDownloadError)) throw err;
+    if (json) throw err;
+    // The human view left this body out because `-o` was to hold it
+    // (`formatRunDetail`); the write failed, so print it rather than lose it.
+    printUnsavedBody(data);
+    if (!(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
     return undefined;
@@ -843,11 +856,20 @@ export function saveRun<T extends object>(
   }
 }
 
-export function formatRunDetail(
-  data: RunDetailResponse,
-  /** The `-o` file the body is about to be written to, if any. */
-  outputPath?: string,
-): void {
+export interface RunDetailOptions {
+  /**
+   * `-o <file>`: the body goes to this file, so the human view leaves a
+   * success body out of stdout (it can be megabytes, and a text header
+   * followed by JSON is neither readable nor parseable). A provider error
+   * body is still shown: it is small and says what to do next. Mirrors what
+   * `--json` with `-o` leaves out (`writeRunOutputJson`). If the write then
+   * fails, `writeRunOutput` prints the body after all. Without `-o`, an
+   * overflowed body (a download link) gets a notice on how to save it.
+   */
+  outputFile?: string;
+}
+
+export function formatRunDetail(data: RunDetailResponse, opts: RunDetailOptions = {}): void {
   console.log();
   console.log(chalk.bold('Run Details'));
   console.log(chalk.gray('─'.repeat(40)));
@@ -895,15 +917,15 @@ export function formatRunDetail(
     formatStructuredInput(normalizedInput);
   }
 
-  const output = resolveOutput(data);
-  if (output) {
+  const source = resolveOutputSource(data);
+  if (source && !(opts.outputFile && source.field !== 'error')) {
     console.log();
     console.log(chalk.bold('Output'));
-    console.log(JSON.stringify(output, null, 2));
+    console.log(JSON.stringify(source.body, null, 2));
     // `-o` downloads the body itself; without it, say that the Output above
     // is a pointer, not the result, so it isn't mistaken for an empty one.
-    if (!outputPath) {
-      const notice = overflowNotice(data.runId, output);
+    if (!opts.outputFile) {
+      const notice = overflowNotice(data.runId, source.body);
       if (notice) {
         console.log();
         console.log(chalk.yellow(notice));
