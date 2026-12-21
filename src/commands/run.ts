@@ -5,7 +5,7 @@ import { ConfigManager } from '../config/manager.js';
 import { handleError, MonidError, withRunContext } from '../utils/error.js';
 import { readJsonInputFile } from '../utils/input-file.js';
 import { printUpdateNotice, applyUpdateNote } from '../utils/update-check.js';
-import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun } from '../output/format.js';
+import { formatRunDetail, resolveOutput, writeRunOutput, writeRunOutputJson, formatHints, saveRun, rateLimitText, pendingRunEnvelope, printPendingRun } from '../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -15,7 +15,13 @@ import {
 } from '../output/spinner.js';
 import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
-import { isTerminalRunStatus, type RunDetailResponse } from '../api/types.js';
+import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
+import { endpointOption, filePathOption } from '../utils/msys.js';
+
+/** A fresh `Idempotency-Key` for one `monid run` call. */
+export function newIdempotencyKey(): string {
+  return `cli-${crypto.randomUUID()}`;
+}
 
 export const runCommand = new Command()
   .name('run')
@@ -25,14 +31,19 @@ export const runCommand = new Command()
   })
   .option('-e, --endpoint <endpoint:string>', 'Endpoint name.', {
     required: true,
+    value: endpointOption,
   })
   .option('-i, --input <input:string>', 'Body input JSON string.')
-  .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.')
+  .option('-f, --input-file <inputFile:string>', 'Read body input from a JSON file.', { value: filePathOption })
   .option('--query <query:string>', 'Query parameters JSON string.')
   .option('--path <path:string>', 'Path parameters JSON string.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
-  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.')
-  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
+  .option(
+    '--idempotency-key <key:string>',
+    'Idempotency key for this run (default: a new one per call). Repeat a call with the same key and input to get the same run instead of a new, separately charged one.',
+  )
   .option('-j, --json', 'Output as JSON.')
   .action(async (options) => {
     const { provider, endpoint, json, wait, output, save } = options;
@@ -40,6 +51,12 @@ export const runCommand = new Command()
     const inputFile = options.inputFile as string | undefined;
     const queryRaw = options.query as string | undefined;
     const pathRaw = options.path as string | undefined;
+    // Every run carries a key, so the CLI can safely repeat a POST /v1/run
+    // whose answer it never saw (socket drop, the edge's 504 on a slow sync
+    // run): the repeat returns the same run, not a second charge. Printed on
+    // such a failure so the caller can recover it the same way.
+    const idempotencyKey =
+      (options.idempotencyKey as string | undefined) ?? newIdempotencyKey();
 
     // Set as soon as the server has created a run, so a later failure
     // (a poll error, a --wait timeout) can still say which run to resume.
@@ -97,7 +114,16 @@ export const runCommand = new Command()
       }
 
       // Fire the run
-      const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams);
+      const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams, {
+        idempotencyKey,
+      });
+      const runAnsweredAt = Date.now();
+      // The run call's quota, `reset` counted from the moment it is printed:
+      // a --json -o download can take a while after the run answered.
+      const quotaNow = <D extends object>(doc: D): D =>
+        runRes.rateLimit && 'rateLimit' in doc
+          ? { ...doc, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) }
+          : doc;
       createdRun = { runId: runRes.runId, status: runRes.status };
 
       // Check if the run completed synchronously
@@ -108,7 +134,7 @@ export const runCommand = new Command()
         const updateInfo = await config.getUpdateInfo();
         if (json) {
           const doc = save ? saveRun(runRes, save, true) : runRes;
-          const saved = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+          const saved = quotaNow(output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc);
           const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
           console.log(JSON.stringify(out, null, 2));
         } else {
@@ -123,6 +149,8 @@ export const runCommand = new Command()
             const statusColor = httpStatus >= 400 ? chalk.red : httpStatus >= 200 && httpStatus < 300 ? chalk.green : chalk.yellow;
             console.log(`Response: ${statusColor(String(httpStatus))}`);
           }
+          const quota = rateLimitText(runRes.rateLimit);
+          if (quota) console.log(`Rate limit: ${quota}`);
           formatHints(runRes.hints ?? runRes.usage);
           if (updateInfo) printUpdateNotice(updateInfo);
         }
@@ -141,7 +169,11 @@ export const runCommand = new Command()
 
       // Get the final result - either the sync response or poll for it
       let result: RunDetailResponse;
-      
+      // Set when --wait ran out of time with the run still going.
+      let waitedSec: number | undefined;
+      // Whether `result.rateLimit` is the run call's (re-dated on --json print).
+      let quotaFromRunCall = isTerminal;
+
       if (isTerminal) {
         // Already complete - treat runRes as the full detail response
         result = runRes as RunDetailResponse;
@@ -154,15 +186,32 @@ export const runCommand = new Command()
         const timeoutMs =
           typeof wait === 'number' ? wait * 1000 : 300_000;
 
-        result = await pollUntilDone<RunDetailResponse>(
-          async () => {
-            const r = await api.getRun(runRes.runId);
-            createdRun = { runId: runRes.runId, status: r.status };
-            return r;
-          },
-          (r) => isTerminalRunStatus(r.status),
-          timeoutMs,
-        );
+        const pollStartedAt = Date.now();
+        try {
+          result = await pollUntilDone<RunDetailResponse>(
+            async () => {
+              const r = await api.getRun(runRes.runId);
+              createdRun = { runId: runRes.runId, status: r.status };
+              return r;
+            },
+            (r) => isTerminalRunStatus(r.status),
+            timeoutMs,
+          );
+        } catch (err) {
+          // A healthy run that outlived --wait is pending, not failed: hand
+          // back its last state and how to resume, and exit 0.
+          if (!(err instanceof PollTimeoutError)) throw err;
+          result = err.lastResult as RunDetailResponse;
+          // The time actually waited, which a last backoff can stretch.
+          waitedSec = Math.round((Date.now() - pollStartedAt) / 1000);
+        }
+        // The poll's answer carries no quota; keep what the run call left,
+        // with `reset` still counted from now rather than from the run call.
+        // A pending run keeps it too: that is when a batch most needs to pace.
+        if (runRes.rateLimit && result.rateLimit === undefined) {
+          result = { ...result, rateLimit: carryRateLimit(runRes.rateLimit, Date.now() - runAnsweredAt) };
+          quotaFromRunCall = true;
+        }
       }
 
       const updateInfo = await config.getUpdateInfo();
@@ -172,9 +221,26 @@ export const runCommand = new Command()
       // show a green check for, and scripts need a non-zero exit code.
       const refused = (result.providerResponse?.httpStatus ?? 0) >= 400;
 
+      if (waitedSec !== undefined) {
+        // --save records the run as the API last sent it, still running.
+        const doc = save ? saveRun(result, save, json) : result;
+        savedRun = true;
+        if (json) {
+          const pending = pendingRunEnvelope(doc, waitedSec, output);
+          const out = updateInfo ? applyUpdateNote(pending, updateInfo) : pending;
+          console.log(JSON.stringify(out, null, 2));
+        } else {
+          succeedSpinner(`Run still ${result.status}: ${result.runId}`);
+          printPendingRun(result, waitedSec, output);
+          if (updateInfo) printUpdateNotice(updateInfo);
+        }
+        return;
+      }
+
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
-        const saved = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+        const written = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
+        const saved = quotaFromRunCall ? quotaNow(written) : written;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
@@ -193,7 +259,7 @@ export const runCommand = new Command()
         } else {
           failSpinner(`Run failed: ${result.runId}`);
         }
-        formatRunDetail(result);
+        formatRunDetail(result, { outputFile: output });
       }
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
@@ -224,12 +290,19 @@ export const runCommand = new Command()
     } catch (err) {
       stopSpinner();
       if (createdRun) {
-        const status =
-          err instanceof PollTimeoutError
-            ? (err.lastResult as RunDetailResponse).status
-            : createdRun.status;
-        err = withRunContext(err, { runId: createdRun.runId, status });
+        err = withRunContext(err, { runId: createdRun.runId, status: createdRun.status });
+      } else if (err instanceof MonidError) {
+        err = withRunContext(err, { idempotencyKey });
       }
       handleError(err, json, savedRun ? undefined : save);
     }
   });
+
+/**
+ * A run call's quota, `elapsedMs` later: `reset` is seconds from now, so the
+ * time spent waiting comes off it (never below 0, the quota is back by then).
+ */
+export function carryRateLimit(rl: RunRateLimit, elapsedMs: number): RunRateLimit {
+  if (rl.reset === undefined) return rl;
+  return { ...rl, reset: Math.max(0, rl.reset - Math.floor(elapsedMs / 1000)) };
+}

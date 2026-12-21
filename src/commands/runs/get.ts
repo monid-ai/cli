@@ -1,9 +1,9 @@
 import { Command } from '@cliffy/command';
 import { MonidAPI } from '../../api/client.js';
 import { ConfigManager } from '../../config/manager.js';
-import { handleError, MonidError, withRunContext } from '../../utils/error.js';
+import { handleError, MonidError } from '../../utils/error.js';
 import { printUpdateNotice, applyUpdateNote } from '../../utils/update-check.js';
-import { formatRunDetail, writeRunOutput, writeRunOutputJson, saveRun } from '../../output/format.js';
+import { formatRunDetail, writeRunOutput, writeRunOutputJson, saveRun, pendingRunEnvelope, printPendingRun } from '../../output/format.js';
 import {
   startSpinner,
   succeedSpinner,
@@ -14,6 +14,7 @@ import {
 import { pollUntilDone, PollTimeoutError } from '../../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse } from '../../api/types.js';
 import { resolveRunId } from './run-id.js';
+import { filePathOption } from '../../utils/msys.js';
 
 export const runsGetCommand = new Command()
   .name('get')
@@ -21,8 +22,8 @@ export const runsGetCommand = new Command()
   .arguments('[runId:string]')
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
-  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.')
-  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.')
+  .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
+  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option('-j, --json', 'Output as JSON.')
   .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
     let runId: string | undefined;
@@ -48,6 +49,8 @@ export const runsGetCommand = new Command()
       }
 
       let result: RunDetailResponse;
+      // Set when --wait ran out of time with the run still going.
+      let waitedSec: number | undefined;
 
       if (wait !== undefined) {
         // Poll until done
@@ -58,16 +61,40 @@ export const runsGetCommand = new Command()
           updateSpinner(`Waiting for run ${runId}...`);
         }
 
-        result = await pollUntilDone<RunDetailResponse>(
-          () => api.getRun(id),
-          (r) => isTerminalRunStatus(r.status),
-          timeoutMs,
-        );
+        const pollStartedAt = Date.now();
+        try {
+          result = await pollUntilDone<RunDetailResponse>(
+            () => api.getRun(id),
+            (r) => isTerminalRunStatus(r.status),
+            timeoutMs,
+          );
+        } catch (err) {
+          if (!(err instanceof PollTimeoutError)) throw err;
+          result = err.lastResult as RunDetailResponse;
+          // The time actually waited, which a last backoff can stretch.
+          waitedSec = Math.round((Date.now() - pollStartedAt) / 1000);
+        }
       } else {
         result = await api.getRun(id);
       }
 
       const updateInfo = await config.getUpdateInfo();
+
+      if (waitedSec !== undefined) {
+        // --save records the run as the API last sent it, still running.
+        const doc = save ? saveRun(result, save, json) : result;
+        savedRun = true;
+        if (json) {
+          const pending = pendingRunEnvelope(doc, waitedSec, output);
+          const out = updateInfo ? applyUpdateNote(pending, updateInfo) : pending;
+          console.log(JSON.stringify(out, null, 2));
+        } else {
+          succeedSpinner(`Run still ${result.status}: ${result.runId}`);
+          printPendingRun(result, waitedSec, output);
+          if (updateInfo) printUpdateNotice(updateInfo);
+        }
+        return;
+      }
 
       if (json) {
         const doc = save ? saveRun(result, save, true) : result;
@@ -88,7 +115,7 @@ export const runsGetCommand = new Command()
         } else {
           succeedSpinner(`Run status: ${result.status}`);
         }
-        formatRunDetail(result);
+        formatRunDetail(result, { outputFile: output });
       }
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
@@ -99,14 +126,7 @@ export const runsGetCommand = new Command()
       if (!json && updateInfo) printUpdateNotice(updateInfo);
     } catch (err) {
       stopSpinner();
-      // A --wait timeout is not a failure of the run: name it so the user
-      // can keep polling instead of re-running (and paying) it.
-      if (err instanceof PollTimeoutError && runId) {
-        err = withRunContext(err, {
-          runId,
-          status: (err.lastResult as RunDetailResponse).status,
-        });
-      }
+      // A --wait timeout never reaches here: it is reported above as pending.
       handleError(err, json, savedRun ? undefined : save);
     }
   });

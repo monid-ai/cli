@@ -31,6 +31,13 @@ export interface RunErrorContext {
   rateLimit?: RateLimitDetails;
   /** The error body's `hints`: what to do next, rendered for the CLI. */
   hints?: Record<string, unknown>;
+  /**
+   * The `Idempotency-Key` a `monid run` sent. When the failure left it
+   * unknown whether the run was created (no response, a gateway 504),
+   * repeating the command with this key returns that run instead of
+   * starting — and charging — a second one.
+   */
+  idempotencyKey?: string;
 }
 
 export class MonidError extends Error {
@@ -42,6 +49,7 @@ export class MonidError extends Error {
   limitedOn?: string;
   rateLimit?: RateLimitDetails;
   hints?: Record<string, unknown>;
+  idempotencyKey?: string;
 
   constructor(
     code: string,
@@ -59,6 +67,7 @@ export class MonidError extends Error {
     this.limitedOn = context?.limitedOn;
     this.rateLimit = context?.rateLimit;
     this.hints = context?.hints;
+    this.idempotencyKey = context?.idempotencyKey;
   }
 }
 
@@ -74,6 +83,25 @@ export function insufficientFundsMessage(err: MonidError): string {
   return err.hints?.['top up the wallet']
     ? 'Not enough wallet balance.'
     : `Not enough wallet balance. Top up at ${WEB_BASE_URL}/wallet.`;
+}
+
+/**
+ * A promo code the workspace (or user) already redeemed: the server's text,
+ * plus what to do next. `wallet promo-codes list` can omit a signup credit
+ * granted at signup, so "already redeemed" is the authoritative answer and
+ * the credit is not to be retried.
+ */
+export function alreadyRedeemedMessage(err: MonidError): string {
+  if (
+    err.code !== 'PROMO_CODE_REDEEMED_BY_WORKSPACE' &&
+    err.code !== 'PROMO_CODE_REDEEMED_BY_USER'
+  ) {
+    return err.message;
+  }
+  return (
+    `${err.message}\n  The credit is already granted, so there is nothing more to redeem.` +
+    ` "monid wallet promo-codes list" may not show it.`
+  );
 }
 
 /** `Rate limited on tinyfish /search. Retry after 37s.` */
@@ -93,6 +121,7 @@ export function withRunContext(err: unknown, context: RunErrorContext): MonidErr
   if (err instanceof MonidError) {
     err.runId ??= context.runId;
     err.status ??= context.status;
+    err.idempotencyKey ??= context.idempotencyKey;
     return err;
   }
   const message = err instanceof Error ? err.message : String(err);
@@ -115,9 +144,15 @@ export function friendlyMessage(err: MonidError): string {
     case 402:
       return insufficientFundsMessage(err);
     case 403:
-      return `Access denied: ${serverMsg}`;
+      // Keys made before a scope existed lack it (`usage:read` for `monid
+      // spend`), and the API sends no next step, so name one.
+      return err.code === 'INSUFFICIENT_SCOPE'
+        ? `Access denied: ${serverMsg}. Create a key that has it at ${WEB_BASE_URL}/access/api-keys, then add and use it with "monid keys add -l <label> -k <key>" and "monid keys activate -l <label>".`
+        : `Access denied: ${serverMsg}`;
     case 404:
       return `Not found: ${serverMsg}`;
+    case 409:
+      return alreadyRedeemedMessage(err);
     case 429:
       return rateLimitedMessage(err);
     default:
@@ -128,6 +163,18 @@ export function friendlyMessage(err: MonidError): string {
       }
       return serverMsg;
   }
+}
+
+/** A `monid run` failure that leaves it unknown whether the run was created. */
+function runMayExist(err: unknown, code: string): boolean {
+  const status = err instanceof MonidError ? err.statusCode : undefined;
+  return (
+    code === 'NETWORK_ERROR' ||
+    code === 'IDEMPOTENCY_KEY_IN_USE' ||
+    // A 2xx the CLI could not read: the run was probably created.
+    code === 'INVALID_RESPONSE' ||
+    (status !== undefined && status >= 500)
+  );
 }
 
 /**
@@ -173,6 +220,10 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
     if (Object.keys(rateLimit).length > 0) out.rateLimit = rateLimit;
   }
   if (context.hints) out.hints = context.hints;
+  // Only where it is the way back to a run whose fate is unknown.
+  if (context.idempotencyKey && !context.runId && runMayExist(err, code)) {
+    out.idempotencyKey = context.idempotencyKey;
+  }
 
   if (json) {
     const doc = savePath ? saveRun({ error: out }, savePath, true) : { error: out };
@@ -197,6 +248,18 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
           : `  Inspect it with: monid runs get -r ${context.runId}`,
       ),
     );
+  } else if (out.idempotencyKey) {
+    // No run id came back, but the run may exist (the edge gave up on a slow
+    // sync run, the socket dropped). The key gets it back without a new charge.
+    console.error(`  Idempotency key: ${context.idempotencyKey}`);
+    if (code !== 'NETWORK_ERROR') {
+      const wait = context.retryAfterSec !== undefined ? `Wait ${context.retryAfterSec}s, then repeat` : 'Repeat';
+      console.error(
+        chalk.gray(
+          `  The run may still have been created. ${wait} the same command with --idempotency-key '${context.idempotencyKey}' to get it without a second charge.`,
+        ),
+      );
+    }
   }
 
   // AUTH_FAILED: the CLI's own "no key configured"; UNAUTHENTICATED: the

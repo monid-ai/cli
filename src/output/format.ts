@@ -32,11 +32,14 @@ import type {
   RunError,
   ProviderResponse,
   RunDetailResponse,
+  RunRateLimit,
   RunsListResponse,
   TagsResponse,
   WhoamiResponse,
   PromoCodesListResponse,
   RedeemPromoCodeResponse,
+  UsageProvider,
+  UsageResponse,
 } from '../api/types.js';
 import { resourceStateBadge } from './colors.js';
 import type { CredentialKey } from '../config/types.js';
@@ -70,9 +73,15 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
     // A seated OFFER (free tier / promotion) says so before its
     // description, and its limits go on the next line — the web search
     // card's own chip + limits.
+    //
+    // The description WRAPS inside its column instead of being cut to the
+    // column width: what an endpoint returns is usually in the second half
+    // of the sentence, and a cut there forced one `inspect` per row just to
+    // tell candidates apart. Only a runaway description is capped (at a word
+    // boundary) so one row cannot flood the table.
     const description = truncate(
       r.label ? `[${r.label}] ${r.description}` : r.description,
-      DESCRIPTION_WIDTH,
+      DESCRIPTION_MAX_CHARS,
     );
     rows.push([
       r.provider,
@@ -98,14 +107,21 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
 
   // The Description column WRAPS (never truncates) so an offer's limits
   // stay whole: "may answer 429" or "Through 2026-11-30" is what decides
-  // whether it fits the task. Descriptions are already cut to this width.
+  // whether it fits the task. Descriptions wrap the same way.
   renderTable(headers, rows, { columns: { 3: { maxWidth: DESCRIPTION_WIDTH } } });
 
   formatHints(withoutAlternativesHint(data.hints ?? data.usage));
 }
 
-/** Width of discover's Description column. */
-const DESCRIPTION_WIDTH = 50;
+/** Width of discover's Description column (cells wrap at this width). */
+const DESCRIPTION_WIDTH = 60;
+
+/**
+ * Longest description discover prints before cutting it (at a word
+ * boundary). Generous on purpose: a few wrapped lines are cheaper than an
+ * `inspect` call per row; `inspect` / `--json` always have the full text.
+ */
+const DESCRIPTION_MAX_CHARS = 280;
 
 /**
  * The API's top-level `results[].alternatives` hint points old CLIs at the
@@ -511,6 +527,23 @@ export function findOutputFiles(output: Record<string, unknown>): { key: string;
   });
 }
 
+/**
+ * When the output is only the overflow download link, the line telling the
+ * user the body was not returned inline and how to save it, else undefined.
+ *
+ * Exported for tests.
+ */
+export function overflowNotice(runId: string, output: Record<string, unknown> | undefined): string | undefined {
+  if (!findOverflowLink(output)) return undefined;
+  const env = Object.values(output!)[0] as Record<string, unknown>;
+  const expires = typeof env.link_expires_at === 'string' ? ` (link expires ${env.link_expires_at})` : '';
+  const id = /^[A-Za-z0-9_-]+$/.test(runId) ? runId : `'${runId.replace(/'/g, "'\\''")}'`;
+  return (
+    `The response was too large to return inline: Output holds a download link to the body${expires}, ` +
+    `not the result itself. Save the body with: monid runs get -r ${id} -o out.json`
+  );
+}
+
 /** Common types the API's files use; anything else is saved as `.bin`. */
 const EXTENSIONS: Record<string, string> = {
   'audio/mpeg': 'mp3',
@@ -691,6 +724,15 @@ async function saveRunOutput(
  * JSON mode. A failed download prints a warning and exits 1 in human mode; in
  * JSON mode it throws for `writeRunOutputJson` to report.
  */
+/** Print a body `-o` could not save; a provider error body was already shown. */
+function printUnsavedBody(data: Pick<RunDetailResponse, 'providerResponse' | 'output'>): void {
+  const source = resolveOutputSource(data);
+  if (!source || source.field === 'error') return;
+  console.log();
+  console.log(chalk.bold('Output'));
+  console.log(JSON.stringify(source.body, null, 2));
+}
+
 export async function writeRunOutput(
   data: Pick<RunDetailResponse, 'providerResponse' | 'output' | 'status'>,
   path: string,
@@ -709,7 +751,11 @@ export async function writeRunOutput(
   try {
     files = await saveRunOutput(output, path, keep);
   } catch (err) {
-    if (json || !(err instanceof OutputDownloadError)) throw err;
+    if (json) throw err;
+    // The human view left this body out because `-o` was to hold it
+    // (`formatRunDetail`); the write failed, so print it rather than lose it.
+    printUnsavedBody(data);
+    if (!(err instanceof OutputDownloadError)) throw err;
     console.log(chalk.yellow(err.message));
     process.exitCode = 1;
     return undefined;
@@ -769,6 +815,43 @@ export async function writeRunOutputJson<T extends Pick<RunDetailResponse, 'prov
   }
 }
 
+/** Shell-quote one argument for the resume hints. */
+function shellQuote(arg: string): string {
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+/** The command that picks a still-running run up again (and saves it, with -o). */
+export function resumeCommand(runId: string, output?: string): string {
+  return `monid runs get -r ${shellQuote(runId)} -w${output ? ` -o ${shellQuote(output)}` : ''}`;
+}
+
+/**
+ * What `--wait` prints when its time ran out while the run is still going:
+ * the last run detail the poll saw, marked `pending`, with the command that
+ * resumes it. The run is healthy, so this is not an error.
+ */
+export function pendingRunEnvelope<T extends { runId: string }>(
+  lastResult: T,
+  waitedSec: number,
+  output?: string,
+): T & { pending: true; waitedSec: number; resume: string } {
+  return { ...lastResult, pending: true, waitedSec, resume: resumeCommand(lastResult.runId, output) };
+}
+
+/** Human-mode text for a wait that expired with the run still going. */
+export function printPendingRun(
+  data: RunDetailResponse,
+  waitedSec: number,
+  output?: string,
+): void {
+  formatRunDetail(data);
+  console.log();
+  console.log(
+    `Still ${data.status} after ${waitedSec}s; the run keeps going. Do not run it again: that would start (and pay for) a second one.`,
+  );
+  console.log(`Save the run ID, then collect the result with: ${resumeCommand(data.runId, output)}`);
+}
+
 /**
  * The `--json` document after `-o` saved the body: `outputFile` is set, and
  * the saved success body (`output`, or the legacy `providerResponse.data`)
@@ -813,7 +896,41 @@ export function saveRun<T extends object>(
   }
 }
 
-export function formatRunDetail(data: RunDetailResponse): void {
+/** `41` → "41s", `1680` → "28m", `3720` → "1h 2m". */
+function formatWait(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.ceil(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${h}h ${rest}m` : `${h}h`;
+}
+
+/**
+ * The quota a run left, for the human output: "49 of 50 left, more in 28m".
+ * Undefined when the server sent no remaining count.
+ */
+export function rateLimitText(rl: RunRateLimit | undefined): string | undefined {
+  if (!rl || rl.remaining === undefined) return undefined;
+  const of = rl.limit !== undefined ? ` of ${rl.limit}` : '';
+  const more = rl.reset !== undefined && rl.reset > 0 ? `, more in ${formatWait(rl.reset)}` : '';
+  return `${rl.remaining}${of} left${more}`;
+}
+
+export interface RunDetailOptions {
+  /**
+   * `-o <file>`: the body goes to this file, so the human view leaves a
+   * success body out of stdout (it can be megabytes, and a text header
+   * followed by JSON is neither readable nor parseable). A provider error
+   * body is still shown: it is small and says what to do next. Mirrors what
+   * `--json` with `-o` leaves out (`writeRunOutputJson`). If the write then
+   * fails, `writeRunOutput` prints the body after all. Without `-o`, an
+   * overflowed body (a download link) gets a notice on how to save it.
+   */
+  outputFile?: string;
+}
+
+export function formatRunDetail(data: RunDetailResponse, opts: RunDetailOptions = {}): void {
   console.log();
   console.log(chalk.bold('Run Details'));
   console.log(chalk.gray('─'.repeat(40)));
@@ -839,6 +956,8 @@ export function formatRunDetail(data: RunDetailResponse): void {
   if (data.completedAt) {
     console.log(`  Completed: ${formatDate(data.completedAt)}`);
   }
+  const quota = rateLimitText(data.rateLimit);
+  if (quota) console.log(`  Rate limit: ${quota}`);
 
   const errorText = formatRunError(data.error);
   if (errorText) {
@@ -861,11 +980,20 @@ export function formatRunDetail(data: RunDetailResponse): void {
     formatStructuredInput(normalizedInput);
   }
 
-  const output = resolveOutput(data);
-  if (output) {
+  const source = resolveOutputSource(data);
+  if (source && !(opts.outputFile && source.field !== 'error')) {
     console.log();
     console.log(chalk.bold('Output'));
-    console.log(JSON.stringify(output, null, 2));
+    console.log(JSON.stringify(source.body, null, 2));
+    // `-o` downloads the body itself; without it, say that the Output above
+    // is a pointer, not the result, so it isn't mistaken for an empty one.
+    if (!opts.outputFile) {
+      const notice = overflowNotice(data.runId, source.body);
+      if (notice) {
+        console.log();
+        console.log(chalk.yellow(notice));
+      }
+    }
   }
 
   if (data.stoppable) {
@@ -960,6 +1088,62 @@ export function formatBalance(data: BalanceResponse): void {
   console.log();
 }
 
+// --- Spend ---
+
+function spendRow(name: string, item: UsageProvider, total: number): string[] {
+  const cost = Math.max(0, item.cost);
+  const share = total > 0 ? (cost / total) * 100 : 0;
+  return [
+    name,
+    item.runs.toLocaleString('en-US'),
+    formatUsd(cost),
+    total <= 0 ? '-' : cost > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`,
+  ];
+}
+
+function moreTopHint(shown: number, total: number, top?: string): string {
+  const remaining = total - shown;
+  if (top === 'all') return `  ${remaining} more`;
+  const next = top === '50' ? '--top all' : '--top 50 or --top all';
+  return `  ${remaining} more; use ${next}`;
+}
+
+export function formatSpend(data: UsageResponse): void {
+  const { runs, cost } = data.totals;
+  console.log();
+  console.log(
+    `  ${chalk.bold(formatUsd(cost))} ${data.currency} across ${runs.toLocaleString('en-US')} run(s), ${data.from.slice(0, 10)} to ${data.to.slice(0, 10)} (${data.range})`,
+  );
+  if (runs === 0) {
+    console.log(chalk.gray('  No runs in this range.'));
+    console.log();
+    return;
+  }
+
+  if (data.providers.length > 0) {
+    console.log();
+    renderTable(
+      ['Provider', 'Runs', 'Cost', 'Share'],
+      data.providers.map((p) => spendRow(p.providerName || p.provider, p, cost)),
+    );
+    if (data.providerCount > data.providers.length) {
+      console.log(chalk.gray(moreTopHint(data.providers.length, data.providerCount, data.top)));
+    }
+  }
+
+  if (data.endpoints.length > 0) {
+    console.log();
+    renderTable(
+      ['Endpoint', 'Runs', 'Cost', 'Share'],
+      data.endpoints.map((e) => spendRow(`${e.provider} ${e.endpoint}`, e, cost)),
+    );
+    if (data.endpointCount > data.endpoints.length) {
+      console.log(chalk.gray(moreTopHint(data.endpoints.length, data.endpointCount, data.top)));
+    }
+  }
+  console.log();
+}
+
 // --- Promo codes ---
 
 /** The label a redeemed code shows: the signup credit by name. */
@@ -967,10 +1151,28 @@ export function promoCodeLabel(kind: string, code: string): string {
   return kind === 'signup_credit' ? `Signup credit (${code})` : code;
 }
 
+/**
+ * Said wherever the list shows no signup credit. The list is not proof that
+ * the signup credit was never granted: a credit granted at signup can be
+ * missing from it, and only redeeming `MONID-SIGNUP` tells (it answers
+ * "already redeemed" when the workspace has it).
+ */
+export const SIGNUP_CREDIT_LIST_NOTE =
+  'No signup credit is listed, but the list can miss one granted at signup. ' +
+  'To check, run "monid wallet promo-codes redeem -c MONID-SIGNUP": "already redeemed" means this workspace already has it, ' +
+  'and otherwise it redeems the credit now.';
+
+/** The `-j` output with {@link SIGNUP_CREDIT_LIST_NOTE} in `notes` when no signup credit is listed. */
+export function withSignupCreditNote(data: PromoCodesListResponse): PromoCodesListResponse {
+  if (data.items.some((p) => p.kind === 'signup_credit')) return data;
+  return { ...data, notes: [...(data.notes ?? []), SIGNUP_CREDIT_LIST_NOTE] };
+}
+
 export function formatPromoCodesList(data: PromoCodesListResponse): void {
   console.log();
   if (data.items.length === 0) {
-    console.log(chalk.gray('  No promo codes redeemed yet (no signup credit either).'));
+    console.log(chalk.gray('  No promo codes listed for this workspace.'));
+    console.log(chalk.gray(`  ${SIGNUP_CREDIT_LIST_NOTE}`));
     console.log();
     return;
   }
@@ -982,7 +1184,7 @@ export function formatPromoCodesList(data: PromoCodesListResponse): void {
   ]);
   renderTable(headers, rows);
   if (!data.items.some((p) => p.kind === 'signup_credit')) {
-    console.log(chalk.gray('  No signup credit on this workspace yet.'));
+    console.log(chalk.gray(`  ${SIGNUP_CREDIT_LIST_NOTE}`));
   }
   if (data.cursor) {
     console.log(chalk.gray(`More results available. Use --cursor ${data.cursor}`));
@@ -1515,7 +1717,11 @@ export function formatPriceCompact(p: Price): string {
 
 function truncate(str: string, maxLen: number): string {
   if (str.length <= maxLen) return str;
-  return str.slice(0, maxLen - 3) + '...';
+  const cut = str.slice(0, maxLen - 3);
+  // Prefer a word boundary so the wrapped column never ends mid-word.
+  const space = cut.lastIndexOf(' ');
+  const head = space > maxLen / 2 ? cut.slice(0, space) : cut;
+  return head.trimEnd() + '...';
 }
 
 /**

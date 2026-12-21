@@ -27,6 +27,8 @@ Install it via npm and get the `monid` command.
 
 For the most up-to-date command signatures, run `monid --help` and `monid <command> --help`.
 
+This is the full Monid skill, written by `monid skill get`. Its `metadata.version` is the version of the CLI that wrote it. The page at https://monid.ai/SKILL.md is only a short setup page with no version. Never save that page over this file. To update this skill, follow the Setup steps below.
+
 ---
 
 ## Setup
@@ -76,11 +78,15 @@ monid keys add -k <their-api-key> -l main
 
 Alternatively, provide the command above for them to run themselves.
 
-4. Verify the key is configured:
+To keep the key out of shell history and process lists, leave `-k` off: `monid keys add -l main` reads the key from stdin when piped, or from a hidden prompt in a terminal. To use a key without storing it anywhere (hosted agents, CI, project-local setups), set the `MONID_API_KEY` environment variable instead — the CLI uses it ahead of any stored key.
+
+4. Verify the key works:
 
 ```bash
-monid keys list
+monid whoami
 ```
+
+This checks whichever key the CLI will use, a stored one or `MONID_API_KEY`. `monid keys list` shows only stored keys.
 
 For scripted or agent use, set `NO_COLOR=1` to disable ANSI color codes in output.
 
@@ -204,8 +210,9 @@ Each command supports `--help` for full usage. Here's what's available:
 | `monid resources release` | Release a resource — async and idempotent, may affect billing (`-r <resourceId>`, `-y` to skip confirmation, required with `-j`) |
 | `monid resources events` | List a resource's lifecycle event history, oldest first (`-r <resourceId>`, `-l <limit>`, `--cursor` for pagination) |
 | `monid balance` | Show current workspace balance |
+| `monid spend` | Summarize spend by provider and endpoint (`-r <range>`: `7d` (default), `30d`, `12m`, `week`, `month`, `year`; `-t <top>`: `10` (default), `50`, `all`; `-j`) |
 | `monid topup` | Create a one-time checkout link to fund the wallet (`-a <dollars>` in US dollars, up to two decimals, e.g. `-a 7.25`; extra decimals are rounded to the nearest cent; at least the workspace minimum — currently $5 — and at most the workspace maximum; `--no-open` to only print the link; `-j`). When a hint says `monid topup -a <amount>`, use the shortfall rounded **up** to the cent and at least the top-up minimum, then hand the user the `Open to pay` link it prints. If it prints "This API key can't create a checkout link", send the user to the dashboard wallet link it gives instead. Without `-a`, shows the live limits (if that prints "Access denied", assume the $5 minimum) |
-| `monid wallet promo-codes list` | List the promo codes this workspace has redeemed (`-l <limit>`, `--cursor` for pagination, `-j`) |
+| `monid wallet promo-codes list` | List the promo codes this workspace has redeemed (`-l <limit>`, `--cursor` for pagination, `-j`). An empty list does not prove there is no signup credit: one granted at signup can be missing from it. Redeeming `MONID-SIGNUP` tells: "already redeemed" means the workspace has it, and otherwise it redeems the credit then. If the user only asked to see their codes, ask before redeeming |
 | `monid wallet promo-codes redeem` | Redeem a promo code (`-c <code>`, `-j`). With an API key only the signup credit code (e.g. `MONID-SIGNUP`) can be redeemed; other codes are redeemed in the Monid dashboard |
 | `monid feedback` | Send feedback about Monid (`-t <text>`, `-r <runId>` to attach it to a run) |
 | `monid dispute` | Dispute the charge for runs that did not deliver (`-r <runId>` repeatable, `--reason`, `-u <userQuery>`, `-d <discoverQuery>` and `-c <contextRunId>` repeatable) |
@@ -223,7 +230,7 @@ Most commands accept `-j/--json` for machine-readable JSON output.
 
 ## Workflow
 
-**On Windows Git Bash, set `export MSYS_NO_PATHCONV=1` once at the start of the session, before any command below.** Git Bash rewrites any argument that starts with `/` into a Windows path, so `-e /web/scrape/markdown` arrives mangled (`inspect`/`run` then fail with "Endpoint not found"). Every `-e` value starts with `/`, so this affects nearly every command. With the variable set, Git Bash no longer converts file paths either, so give `-o` and `-f` a relative path (`-o out.json`) or a Windows one (`-o C:/Users/me/out.json`), not `-o /tmp/out.json`. If `monid` then fails with `Cannot find module C:\c\Users\…`, run the installed script directly instead: `node "$(npm root -g)/@monid-ai/cli/dist/index.js" <args>`. See [Troubleshooting](#troubleshooting).
+**On Windows Git Bash, commands work as written.** Git Bash rewrites any argument that starts with `/` into a Windows path (`-e /web/scrape/markdown` arrives as `C:/Program Files/Git/web/scrape/markdown`); `monid` undoes that for `-e`, and maps `/c/…` and `/tmp/…` in `-o`, `--save` and `-f` to `C:/…` and the Windows temp dir. If you still get "Endpoint not found" (Git installed somewhere unusual), `monid` says so; then `export MSYS_NO_PATHCONV=1` once at the start of the session. To be safe on any shell, give `-o` and `-f` a relative path (`-o out.json`) or a Windows one (`-o C:/Users/me/out.json`). If `monid` fails with `Cannot find module C:\c\Users\…`, run the installed script directly instead: `node "$(npm root -g)/@monid-ai/cli/dist/index.js" <args>`. See [Troubleshooting](#troubleshooting).
 
 The standard workflow is: generate session ID → discover → inspect → run → poll → (check balance).
 
@@ -269,8 +276,8 @@ monid run -p apify -e /apidojo/tweet-scraper \
 
 **When to use `--wait`:**
 - Async/background tasks where blocking is acceptable
-- You can set a timeout: `-w 30` (wait max 30 seconds). If the run is not finished by then, the command exits with an error that shows the run ID — the run itself keeps going, so continue with `monid runs get -r <runId>`.
-- Be aware: runs typically take 1-120 seconds, and a bare `-w` can block for up to 5 minutes, so this may block the conversation or hit runtime timeouts
+- You can set a timeout: `-w 30` (wait max 30 seconds). If the run is not finished by then, the command exits 0 with the run's current state (`status` still `RUNNING`; with `--json`, `pending: true`, `waitedSec` and a `resume` command) — the run itself keeps going, so save the run ID and continue with `monid runs get -r <runId> -w`. Do not run it again: that would start and pay for a second run. `runs get -w` behaves the same way.
+- Be aware: runs can take 1-120 seconds, and a bare `-w` waits up to 5 minutes, so this may block the conversation or hit runtime timeouts
 
 ---
 
@@ -417,10 +424,13 @@ To control costs:
 
 ```bash
 monid keys add -k <api-key> -l <label>     # Add a key (first key is auto-activated)
+monid keys add -l <label>                    # Same, reading the key from stdin or a hidden prompt
 monid keys list                              # Show all configured keys
 monid keys activate -l <label>               # Switch the active key
 monid keys remove -l <label>                 # Remove a key (use -f to skip confirmation)
 ```
+
+`MONID_API_KEY=<api-key>` in the environment authenticates every command without a stored key and takes precedence over the active stored key; an empty value is ignored. `monid keys list` shows only stored keys.
 
 API key format: `monid_<stage>_<secret>` (e.g. `monid_live_abc123...`). Generate keys at https://app.monid.ai/access/api-keys.
 
@@ -479,8 +489,8 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
 **When to use `--wait`:**
 - **Async/background tasks** where blocking is acceptable (e.g., scheduled jobs, non-interactive scripts)
-- **Set a timeout** if needed: `-w 30` waits up to 30 seconds. If the run is not finished by then, the command exits with an error (`Polling timed out after 30s`) that includes the run ID — the run keeps going, so continue with `monid runs get -r <runId>`.
-- **Be aware:** Runs typically take 1-120 seconds. A bare `-w` waits up to 5 minutes before giving up, which can block the conversation or hit agent runtime limits; pass a shorter `-w <seconds>` when that matters.
+- **Set a timeout** if needed: `-w 30` waits up to 30 seconds. If the run is not finished by then, the command exits 0 with a pending result: the run ID, `status: RUNNING` and, with `--json`, `pending: true` plus a `resume` command. The run keeps going — **save the run ID before anything else** and continue with `monid runs get -r <runId> -w -o <file>`; never re-run it, or you pay twice. Check `status` (not the exit code) to know whether results exist; with `-o`, no file is written until the run is terminal.
+- **Be aware:** Runs can take 1-120 seconds. A bare `-w` waits up to 5 minutes before returning the pending result, which can block the conversation or hit agent runtime limits; pass a shorter `-w <seconds>` when that matters.
 
 **Saving output:**
 - With `--wait`, save results in the same command:
@@ -500,7 +510,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
   If blocking is acceptable, `monid runs get -r <runId> -w -o results.json` waits and saves in one command.
 
-`-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; `--save <file>` writes the whole run. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. With `--json` and `-o`, the successful body saved to the file is left out of stdout (the `output` field, or `providerResponse.data` on older run shapes) and an `outputFile` field names the file, so large responses are not printed twice; a provider error body stays in `providerResponse.error` on stdout as well as in the file. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
+`-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; `--save <file>` writes the whole run. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. In human-readable mode with `-o`, a successful body goes only to the file: stdout shows the run summary and `Output written to <file>`, not the body (a provider error body is still shown). An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. With `--json` and `-o`, the successful body saved to the file is left out of stdout (the `output` field, or `providerResponse.data` on older run shapes) and an `outputFile` field names the file, so large responses are not printed twice; a provider error body stays in `providerResponse.error` on stdout as well as in the file. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
 
 **Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` (or `file` in place of `data`) instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
@@ -598,7 +608,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 ## Troubleshooting
 
-**"No active API key"** — No key configured. Run `monid keys add -k <key> -l main`.
+**"No active API key"** — No key configured. Run `monid keys add -k <key> -l main`, or set `MONID_API_KEY`.
 
 **402 / Insufficient balance on the command** — the wallet can't cover the run's estimated cost. The message names the shortfall. Follow the `top up the wallet` hint under the message (with `-j`: `error.hints`). Run again only after the user has paid.
 
@@ -606,15 +616,23 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **Run status FAILED** — Check error details with `monid runs get -r <runId>`. Common causes: invalid input parameters (re-inspect the endpoint), the provider's own rate limits (retry later), or request scope too large (reduce item count).
 
-**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`, `error.retryAfterSeconds` is the wait in seconds when the server sent `Retry-After`, and `error.rateLimit` has `on` (the call that was limited) plus `limit`, `remaining` and `reset` as numbers when the server sent them) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. When the server gives no wait time, the message ends with `Please try again later.` instead; back off a few seconds before retrying. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer and `monid inspect` lists a regular endpoint, check its price before switching; if none is listed, wait and retry the offer — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
+**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`, `error.retryAfterSeconds` is the wait in seconds when the server sent `Retry-After`, and `error.rateLimit` has `on` (the call that was limited) plus `limit`, `remaining` and `reset` as numbers when the server sent them) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. When the server gives no wait time, the message ends with `Please try again later.` instead; back off a few seconds before retrying. To avoid it, read the quota each `monid run` leaves: `Rate limit: N of M left, more in T` (with `--json`, a top-level `rateLimit` with `limit`, `remaining` and `reset` in seconds; absent when the server sent none). It is the tightest limit of that call (e.g. a free tier's hourly cap shared by the whole workspace, so other sessions use it too): pace a batch by it instead of firing until the 429. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer and `monid inspect` lists a regular endpoint, check its price before switching; if none is listed, wait and retry the offer — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
 
 **Run status BLOCKED** — A workspace control stopped the run before it executed: not enough wallet balance, a budget, or a run cap. The `Blocking Controls` section of the run output (`controls` with `-j`) shows which control triggered. Retrying as-is will block again until it is resolved — for the wallet, follow the `top up the wallet` hint; rerun only once the user has paid. For a budget or run cap, the user can raise it on the dashboard (https://app.monid.ai), or wait for a budget window to reset.
 
-**"Network request failed …"** — The connection dropped. Reads (`discover`, `inspect`, `runs get`) were already retried, so try again shortly. For `monid run`, the run may or may not have been created: **check `monid runs list` before running again** so the user is not charged twice.
+**"Network request failed …"** — The connection dropped. Reads (`discover`, `inspect`, `runs get`) were already retried, so try again shortly. `monid run` sends an idempotency key and already retried with it. Those retries never create a second run. The run may or may not exist: **repeat the same command with the `--idempotency-key` the error shows** (`error.idempotencyKey` with `--json`). You get that run back, not a second charge. Without the key, check `monid runs list` before running again.
 
-**"Polling timed out after Ns"** — `--wait` ran out of time; the run is still going. The error shows the run ID; continue with `monid runs get -r <runId>`.
+**HTTP 502/503/504 on `monid run` with no run ID** (`Something went wrong…` followed by `Idempotency key: …`) — the gateway gave up waiting for a slow synchronous run or a busy API. The CLI already retried with the same key. The run may still have been created and may finish. Repeat the same command with `--idempotency-key '<key>'` (same input) to get it without paying twice. For many parallel runs, give each call its own key, for example `--idempotency-key job-42`, so you can safely repeat any call that fails.
 
-**"Endpoint not found" on Windows Git Bash** — set `MSYS_NO_PATHCONV=1` up front (see [Workflow](#workflow)). Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
+**`--wait` ran out of time** (`pending: true` with `--json`; human output says `Still RUNNING after Ns`) — not an error: the run is still going and the exit code is 0. Continue with the printed `monid runs get -r <runId> -w` (add `-o <file>` to save). Do not re-run the command.
+
+**"Endpoint not found" on Windows Git Bash** — Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. `monid` undoes this when it can tell where Git is installed; otherwise it stops with "looks like a path Git Bash rewrote". Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
+
+**Behind an HTTPS proxy** (`ENOTFOUND` / `ETIMEDOUT` on `discover` while `HTTPS_PROXY` is set) — `monid` uses `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` by itself on Node 22.21+ and 24+. On older Node it cannot; upgrade Node (and see the hint under the error).
+
+**`EPERM` / `EACCES` on `~/.config/monid`** — commands that only read (`discover`, `inspect`, `run`, `balance`, `keys list`) do not write the config dir. `monid keys add` must write it; if your sandbox does not allow that, point the config somewhere writable for every `monid` command: `export XDG_CONFIG_HOME="$PWD/.monid-config"` (the files then live in `$XDG_CONFIG_HOME/monid/`; keep that folder out of version control: it holds the API key).
+
+**"monid needs Node.js 20 or newer"** — install a current Node LTS, then `npm install -g @monid-ai/cli`. If `monid` is missing from `PATH` after an upgrade, `npm prefix -g` shows where npm installs global commands: put its `bin` (Windows: the prefix itself) on `PATH`.
 
 **`Invalid JSON input` / `Invalid JSON for --query` on Windows PowerShell** — Windows PowerShell 5.1 strips the double quotes inside an argument when it starts a native program, so `-i '{"q": "ai"}'` reaches `monid` as `{q: ai}`. Two fixes:
 
