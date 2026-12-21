@@ -76,6 +76,25 @@ export function insufficientFundsMessage(err: MonidError): string {
     : `Not enough wallet balance. Top up at ${WEB_BASE_URL}/wallet.`;
 }
 
+/**
+ * A promo code the workspace (or user) already redeemed: the server's text,
+ * plus what to do next. `wallet promo-codes list` can omit a signup credit
+ * granted at signup, so "already redeemed" is the authoritative answer and
+ * the credit is not to be retried.
+ */
+export function alreadyRedeemedMessage(err: MonidError): string {
+  if (
+    err.code !== 'PROMO_CODE_REDEEMED_BY_WORKSPACE' &&
+    err.code !== 'PROMO_CODE_REDEEMED_BY_USER'
+  ) {
+    return err.message;
+  }
+  return (
+    `${err.message}\n  The credit is already granted, so there is nothing more to redeem.` +
+    ` "monid wallet promo-codes list" may not show it.`
+  );
+}
+
 /** `Rate limited on tinyfish /search. Retry after 37s.` */
 export function rateLimitedMessage(err: MonidError): string {
   const on = err.limitedOn ? ` on ${err.limitedOn}` : '';
@@ -115,9 +134,15 @@ export function friendlyMessage(err: MonidError): string {
     case 402:
       return insufficientFundsMessage(err);
     case 403:
-      return `Access denied: ${serverMsg}`;
+      // Keys made before a scope existed lack it (`usage:read` for `monid
+      // spend`), and the API sends no next step, so name one.
+      return err.code === 'INSUFFICIENT_SCOPE'
+        ? `Access denied: ${serverMsg}. Create a key that has it at ${WEB_BASE_URL}/access/api-keys, then add and use it with "monid keys add -l <label> -k <key>" and "monid keys activate -l <label>".`
+        : `Access denied: ${serverMsg}`;
     case 404:
       return `Not found: ${serverMsg}`;
+    case 409:
+      return alreadyRedeemedMessage(err);
     case 429:
       return rateLimitedMessage(err);
     default:

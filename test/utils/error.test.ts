@@ -195,3 +195,22 @@ describe('misplacedInputHint', () => {
     expect(misplacedInputHint('something else', none)).toBe('');
   });
 });
+
+import { friendlyMessage } from '../../src/utils/error.js';
+
+describe('friendlyMessage for a 403', () => {
+  it('names where to get a key that has the missing scope', () => {
+    const err = new MonidError('INSUFFICIENT_SCOPE', 'This credential lacks the "usage:read" scope', 403);
+    const msg = friendlyMessage(err);
+    expect(msg).toContain('lacks the "usage:read" scope');
+    expect(msg).toContain('/access/api-keys');
+    expect(msg).toContain('monid keys add');
+    // keys add activates only the first stored key, so name the switch too.
+    expect(msg).toContain('monid keys activate -l <label>');
+  });
+
+  it('leaves other 403s as they were', () => {
+    const err = new MonidError('FORBIDDEN', 'Workspace suspended', 403);
+    expect(friendlyMessage(err)).toBe('Access denied: Workspace suspended');
+  });
+});
