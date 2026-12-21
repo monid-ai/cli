@@ -378,6 +378,17 @@ export interface InspectResponse {
 
 // --- Run ---
 
+/**
+ * The quota a `POST /v1/run` left, from its `RateLimit-*` headers: the
+ * binding (least headroom) limit's size, the calls still allowed now, and
+ * the seconds until more quota. Only the values the server sent are present.
+ */
+export interface RunRateLimit {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+}
+
 export interface RunResponse {
   runId: string;
   provider: string;
@@ -398,6 +409,8 @@ export interface RunResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 export interface RunDetailResponse {
@@ -424,6 +437,8 @@ export interface RunDetailResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 // --- Run Stop ---
@@ -507,6 +522,8 @@ export interface RedeemedPromoCode {
 export interface PromoCodesListResponse {
   items: RedeemedPromoCode[];
   cursor?: string;
+  /** Added by the CLI (not the API) when no signup credit is listed. */
+  notes?: string[];
 }
 
 export interface RedeemPromoCodeResponse {
@@ -746,4 +763,34 @@ export interface TopupSessionResponse {
   sessionId: string;
   /** Hosted checkout page — open it to pay. */
   url: string;
+}
+
+// --- Usage (GET /v1/usage) ---
+
+export interface UsageProvider {
+  provider: string;
+  providerName?: string;
+  runs: number;
+  cost: number;
+}
+
+export interface UsageEndpoint extends UsageProvider {
+  endpoint: string;
+}
+
+/**
+ * `GET /v1/usage`: amounts in dollars. Only the fields the CLI renders;
+ * the response also carries `grain`, `buckets` and `series` (which `-j` prints as sent).
+ */
+export interface UsageResponse {
+  range: string;
+  from: string;
+  to: string;
+  currency: string;
+  top?: string;
+  totals: { runs: number; cost: number };
+  providerCount: number;
+  endpointCount: number;
+  providers: UsageProvider[];
+  endpoints: UsageEndpoint[];
 }

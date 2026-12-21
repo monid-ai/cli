@@ -3,6 +3,7 @@ import { MonidError, type RateLimitDetails } from '../utils/error.js';
 import { canApplyProxyInProcess, hasProxyEnv } from '../utils/network.js';
 import type {
   BalanceResponse,
+  UsageResponse,
   DiscoverResponse,
   TagsResponse,
   DisputeRequest,
@@ -195,7 +196,7 @@ export class MonidAPI {
       // (TIMED_OUT: 408), but the body is the finished run — a result to
       // render, not an error.
       if (opts?.acceptRunBody && isRunBody(data)) {
-        return data as T;
+        return withRunRateLimit(data as object, res.headers) as T;
       }
       const message =
         data?.error?.message ?? data?.message ?? `HTTP ${res.status}`;
@@ -225,6 +226,9 @@ export class MonidAPI {
       );
     }
 
+    if (opts?.acceptRunBody && isRunBody(data)) {
+      return withRunRateLimit(data as object, res.headers) as T;
+    }
     return data as T;
   }
 
@@ -290,6 +294,15 @@ export class MonidAPI {
   /** `GET /public/v1/tags`: the public endpoint tags and what they mean. */
   async tags(): Promise<TagsResponse> {
     return this.request('GET', '/public/v1/tags', undefined, { label: 'tags' });
+  }
+
+  /** `GET /v1/usage`: workspace spend summary for a range. */
+  async getUsage(opts?: { range?: string; top?: string }): Promise<UsageResponse> {
+    const params = new URLSearchParams();
+    if (opts?.range !== undefined) params.set('range', opts.range);
+    if (opts?.top !== undefined) params.set('top', opts.top);
+    const qs = params.toString();
+    return this.request('GET', `/v1/usage${qs ? `?${qs}` : ''}`);
   }
 
   async getBalance(): Promise<BalanceResponse> {
@@ -545,6 +558,16 @@ export function retryAfterSeconds(v: string | null, now: number = Date.now()): n
  */
 export function rateLimitDetails(status: number, headers: Headers): RateLimitDetails | undefined {
   if (status !== 429) return undefined;
+  return rateLimitFromHeaders(headers);
+}
+
+/**
+ * The `RateLimit-Limit`, `-Remaining` and `-Reset` headers of ANY response as
+ * numbers (the `X-RateLimit-` spelling when the standard one is absent):
+ * the binding limit's quota left and the seconds until more. Undefined when
+ * none is usable.
+ */
+export function rateLimitFromHeaders(headers: Headers): RateLimitDetails | undefined {
   const out: RateLimitDetails = {};
   for (const key of ['limit', 'remaining', 'reset'] as const) {
     const raw = headers.get(`ratelimit-${key}`) ?? headers.get(`x-ratelimit-${key}`);
@@ -552,6 +575,19 @@ export function rateLimitDetails(status: number, headers: Headers): RateLimitDet
     if (Number.isFinite(n) && n >= 0) out[key] = n;
   }
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * A `POST /v1/run` answer with the quota it left attached as `rateLimit`
+ * (from its `RateLimit-*` headers), so a caller can pace a batch BEFORE it
+ * hits a 429 — e.g. a free tier's shared hourly cap. A body that already
+ * has a `rateLimit` field, or a response without the headers, is returned
+ * as is.
+ */
+function withRunRateLimit<T extends object>(data: T, headers: Headers): T {
+  const rateLimit = rateLimitFromHeaders(headers);
+  if (!rateLimit || 'rateLimit' in data) return data;
+  return { ...data, rateLimit };
 }
 
 /** `GET /v1/runs/abc?x=1` → `GET /v1/runs/abc` */

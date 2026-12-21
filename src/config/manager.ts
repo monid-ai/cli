@@ -1,45 +1,25 @@
-import Conf from 'conf';
-import yaml from 'yaml';
 import { VERSION, UPDATE_CHECK_INTERVAL_MS } from './constants.js';
 import { resolveConfigDir } from './paths.js';
+import { YamlStore } from './store.js';
 import { fetchLatestVersion, isNewerVersion } from '../utils/update-check.js';
 import type { UpdateInfo } from '../utils/update-check.js';
 import type { ConfigSchema, CredentialsSchema, CredentialKey } from './types.js';
 
 export class ConfigManager {
-  private config: Conf<ConfigSchema>;
-  private credentials: Conf<CredentialsSchema>;
+  private config: YamlStore<ConfigSchema>;
+  private credentials: YamlStore<CredentialsSchema>;
   private _updateCheckPromise: Promise<void> | null = null;
   private _latestVersion: string | undefined;
 
   constructor() {
     const configDir = resolveConfigDir();
 
-    this.config = new Conf<ConfigSchema>({
-      projectName: 'monid',
-      projectSuffix: '',
-      configName: 'config',
-      fileExtension: 'yaml',
-      cwd: configDir,
-      serialize: yaml.stringify,
-      deserialize: yaml.parse,
-    });
+    this.config = new YamlStore<ConfigSchema>(configDir, 'config');
+    this.credentials = new YamlStore<CredentialsSchema>(configDir, 'credentials', 0o600);
 
-    this.credentials = new Conf<CredentialsSchema>({
-      projectName: 'monid',
-      projectSuffix: '',
-      configName: 'credentials',
-      fileExtension: 'yaml',
-      cwd: configDir,
-      configFileMode: 0o600,
-      serialize: yaml.stringify,
-      deserialize: yaml.parse,
-    });
-
-    // Defaults are applied on read, not passed to Conf: Conf writes the file
-    // whenever it differs from the defaults, so every command would touch
-    // the config dir, even `keys list`. Under a sandbox that only lets the
-    // workspace be written that fails with EPERM before the command runs.
+    // Defaults are applied on read and nothing is written just to read, so
+    // `keys list`, `balance` or `discover` never need the config dir to be
+    // writable (sandboxes that only allow the workspace refuse it).
 
     // Keep config version in sync with installed CLI version, but only
     // write when it differs. This is bookkeeping, so a failed write
@@ -62,7 +42,7 @@ export class ConfigManager {
             last_update_check: new Date().toISOString(),
           };
           if (version) update.latest_version = version;
-          this.bestEffort(() => this.config.set(update as ConfigSchema));
+          this.bestEffort(() => this.config.set(update));
         })
         .catch(() => {});
     }
