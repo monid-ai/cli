@@ -78,11 +78,15 @@ monid keys add -k <their-api-key> -l main
 
 Alternatively, provide the command above for them to run themselves.
 
-4. Verify the key is configured:
+To keep the key out of shell history and process lists, leave `-k` off: `monid keys add -l main` reads the key from stdin when piped, or from a hidden prompt in a terminal. To use a key without storing it anywhere (hosted agents, CI, project-local setups), set the `MONID_API_KEY` environment variable instead — the CLI uses it ahead of any stored key.
+
+4. Verify the key works:
 
 ```bash
-monid keys list
+monid whoami
 ```
+
+This checks whichever key the CLI will use, a stored one or `MONID_API_KEY`. `monid keys list` shows only stored keys.
 
 For scripted or agent use, set `NO_COLOR=1` to disable ANSI color codes in output.
 
@@ -272,7 +276,7 @@ monid run -p apify -e /apidojo/tweet-scraper \
 
 **When to use `--wait`:**
 - Async/background tasks where blocking is acceptable
-- You can set a timeout: `-w 30` (wait max 30 seconds). If the run is not finished by then, the command exits with an error that shows the run ID — the run itself keeps going, so continue with `monid runs get -r <runId>`.
+- You can set a timeout: `-w 30` (wait max 30 seconds). If the run is not finished by then, the command exits 0 with the run's current state (`status` still `RUNNING`; with `--json`, `pending: true`, `waitedSec` and a `resume` command) — the run itself keeps going, so save the run ID and continue with `monid runs get -r <runId> -w`. Do not run it again: that would start and pay for a second run. `runs get -w` behaves the same way.
 - Be aware: runs can take 1-120 seconds, so this may block the conversation or hit runtime timeouts
 
 ---
@@ -420,10 +424,13 @@ To control costs:
 
 ```bash
 monid keys add -k <api-key> -l <label>     # Add a key (first key is auto-activated)
+monid keys add -l <label>                    # Same, reading the key from stdin or a hidden prompt
 monid keys list                              # Show all configured keys
 monid keys activate -l <label>               # Switch the active key
 monid keys remove -l <label>                 # Remove a key (use -f to skip confirmation)
 ```
+
+`MONID_API_KEY=<api-key>` in the environment authenticates every command without a stored key and takes precedence over the active stored key; an empty value is ignored. `monid keys list` shows only stored keys.
 
 API key format: `monid_<stage>_<secret>` (e.g. `monid_live_abc123...`). Generate keys at https://app.monid.ai/access/api-keys.
 
@@ -482,7 +489,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
 **When to use `--wait`:**
 - **Async/background tasks** where blocking is acceptable (e.g., scheduled jobs, non-interactive scripts)
-- **Set a timeout** if needed: `-w 30` waits up to 30 seconds. If the run is not finished by then, the command exits with an error (`Polling timed out after 30s`) that includes the run ID — the run keeps going, so continue with `monid runs get -r <runId>`.
+- **Set a timeout** if needed: `-w 30` waits up to 30 seconds. If the run is not finished by then, the command exits 0 with a pending result: the run ID, `status: RUNNING` and, with `--json`, `pending: true` plus a `resume` command. The run keeps going — **save the run ID before anything else** and continue with `monid runs get -r <runId> -w -o <file>`; never re-run it, or you pay twice. Check `status` (not the exit code) to know whether results exist; with `-o`, no file is written until the run is terminal.
 - **Be aware:** Runs can take 1-120 seconds. Using `--wait` without a timeout can block the conversation or hit agent runtime limits.
 
 **Saving output:**
@@ -601,7 +608,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 ## Troubleshooting
 
-**"No active API key"** — No key configured. Run `monid keys add -k <key> -l main`.
+**"No active API key"** — No key configured. Run `monid keys add -k <key> -l main`, or set `MONID_API_KEY`.
 
 **402 / Insufficient balance on the command** — the wallet can't cover the run's estimated cost. The message names the shortfall. Follow the `top up the wallet` hint under the message (with `-j`: `error.hints`). Run again only after the user has paid.
 
@@ -617,7 +624,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **HTTP 502/503/504 on `monid run` with no run ID** (`Something went wrong…` followed by `Idempotency key: …`) — the gateway gave up waiting for a slow synchronous run or a busy API. The CLI already retried with the same key. The run may still have been created and may finish. Repeat the same command with `--idempotency-key '<key>'` (same input) to get it without paying twice. For many parallel runs, give each call its own key, for example `--idempotency-key job-42`, so you can safely repeat any call that fails.
 
-**"Polling timed out after Ns"** — `--wait` ran out of time; the run is still going. The error shows the run ID; continue with `monid runs get -r <runId>`.
+**`--wait` ran out of time** (`pending: true` with `--json`; human output says `Still RUNNING after Ns`) — not an error: the run is still going and the exit code is 0. Continue with the printed `monid runs get -r <runId> -w` (add `-o <file>` to save). Do not re-run the command.
 
 **"Endpoint not found" on Windows Git Bash** — Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. `monid` undoes this when it can tell where Git is installed; otherwise it stops with "looks like a path Git Bash rewrote". Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
 
