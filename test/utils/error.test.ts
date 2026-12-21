@@ -186,6 +186,8 @@ describe('friendlyMessage for a 403', () => {
     expect(msg).toContain('lacks the "usage:read" scope');
     expect(msg).toContain('/access/api-keys');
     expect(msg).toContain('monid keys add');
+    // keys add activates only the first stored key, so name the switch too.
+    expect(msg).toContain('monid keys activate -l <label>');
   });
 
   it('leaves other 403s as they were', () => {
