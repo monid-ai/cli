@@ -198,7 +198,7 @@ Each command supports `--help` for full usage. Here's what's available:
 
 | Command | What it does |
 |---------|-------------|
-| `monid discover` | Search for data endpoints using natural language (`-q <query>`, `-l <limit>`, `-s <minScore>`, `-u` to include endpoints in outage, `-t/--tags <tag,...>` keep any of these tags, `-x/--exclude-tags <tag,...>` drop any of these tags). Alternatives are listed under each result |
+| `monid discover` | Search for data endpoints using natural language (`-q <query>`, `-l <limit>` up to 50, `-s <minScore>`, `-u` to include endpoints in outage, `-t/--tags <tag,...>` keep any of these tags, `-x/--exclude-tags <tag,...>` drop any of these tags). Alternatives are listed under each result |
 | `monid tags` | List the endpoint tags and what they mean (no API key required, `-j`) |
 | `monid inspect` | Get full details and input schema for a specific endpoint (`-p <provider> -e <endpoint>`) |
 | `monid run` | Execute a data endpoint (`-p`, `-e`, `-i` for body JSON, `-f` for body input file, `--query` for query params, `--query-file` for a query params file, `--path` for path params, `--path-file` for a path params file, `-w` to wait, `-o` to save output, `--save` to save the whole run as JSON) |
@@ -207,11 +207,11 @@ Each command supports `--help` for full usage. Here's what's available:
 | `monid runs stop` | Stop an in-progress run (`-r <runId>` or positional). Not all runs can be stopped |
 | `monid resources list` | List provisioned resources (`-p <provider>`, `-t <resourceType>` (requires `-p`), `-s <state>`, `-l <limit>`, `--cursor` for pagination) |
 | `monid resources get` | Get a resource with its live external links joined in (`-r <resourceId>`, `--no-external` to skip fetching link details) |
-| `monid resources release` | Release a resource — async and idempotent, may affect billing (`-r <resourceId>`, `-y` to skip confirmation) |
+| `monid resources release` | Release a resource — async and idempotent, may affect billing (`-r <resourceId>`, `-y` to skip confirmation, required with `-j`) |
 | `monid resources events` | List a resource's lifecycle event history, oldest first (`-r <resourceId>`, `-l <limit>`, `--cursor` for pagination) |
 | `monid balance` | Show current workspace balance |
 | `monid spend` | Summarize spend by provider and endpoint (`-r <range>`: `7d` (default), `30d`, `12m`, `week`, `month`, `year`; `-t <top>`: `10` (default), `50`, `all`; `-j`) |
-| `monid topup` | Create a one-time checkout link to fund the wallet (`-a <dollars>` in US dollars, up to two decimals, e.g. `-a 7.25`; extra decimals are rounded to the nearest cent; at least the workspace minimum — currently $5; `--no-open` to only print the link; `-j`). When a hint says `monid topup -a <amount>`, use the shortfall rounded **up** to the cent and at least the top-up minimum, then hand the user the `Open to pay` link it prints. If it prints "This API key can't create a checkout link", send the user to the dashboard wallet link it gives instead. Without `-a`, shows the live limits (if that prints "Access denied", assume the $5 minimum) |
+| `monid topup` | Create a one-time checkout link to fund the wallet (`-a <dollars>` in US dollars, up to two decimals, e.g. `-a 7.25`; extra decimals are rounded to the nearest cent; at least the workspace minimum — currently $5 — and at most the workspace maximum; `--no-open` to only print the link; `-j`). When a hint says `monid topup -a <amount>`, use the shortfall rounded **up** to the cent and at least the top-up minimum. If that is above the workspace maximum (`monid topup` without `-a` shows it), create a link for the maximum and tell the user it does not cover the whole shortfall: they can pay it and top up again, or add funds in the dashboard. Then hand the user the `Open to pay` link it prints. If it prints "This API key can't create a checkout link", send the user to the dashboard wallet link it gives instead. Without `-a`, shows the live limits (if that prints "Access denied", assume the $5 minimum) |
 | `monid wallet promo-codes list` | List the promo codes this workspace has redeemed (`-l <limit>`, `--cursor` for pagination, `-j`). An empty list does not prove there is no signup credit: one granted at signup can be missing from it. Redeeming `MONID-SIGNUP` tells: "already redeemed" means the workspace has it, and otherwise it redeems the credit then. If the user only asked to see their codes, ask before redeeming |
 | `monid wallet promo-codes redeem` | Redeem a promo code (`-c <code>`, `-j`). With an API key only the signup credit code (e.g. `MONID-SIGNUP`) can be redeemed; other codes are redeemed in the Monid dashboard |
 | `monid feedback` | Send feedback about Monid (`-t <text>`, `-r <runId>` to attach it to a run) |
@@ -220,7 +220,7 @@ Each command supports `--help` for full usage. Here's what's available:
 | `monid setup` | Complete CLI setup after installation (no API key required) |
 | `monid keys add` | Add an API key (`-k <key> -l <label>`) |
 | `monid keys list` | Show configured keys |
-| `monid keys remove` | Remove a key (`-l <label>`, `-f` to skip confirmation) |
+| `monid keys remove` | Remove a key (`-l <label>`, `-f` to skip confirmation, required with `-j`) |
 | `monid keys activate` | Switch the active key (`-l <label>`) |
 | `monid generate_session_id` | Generate a short session ID (no API key required). Run once at the start of each session and reuse the ID for the rest of the session |
 
@@ -265,7 +265,7 @@ monid balance
 
 **Using `--wait`:**
 
-`--wait` blocks until completion (1-120 seconds) with built-in exponential backoff:
+`--wait` blocks until the run finishes, polling with built-in exponential backoff. A bare `-w` stops polling after about 5 minutes; `-w <seconds>` sets your own polling limit. The limit is not a hard bound: a status check already in flight when it passes still finishes, so the command can return a little later:
 
 ```bash
 # This will block for the entire duration
@@ -277,7 +277,7 @@ monid run -p apify -e /apidojo/tweet-scraper \
 **When to use `--wait`:**
 - Async/background tasks where blocking is acceptable
 - You can set a timeout: `-w 30` (wait max 30 seconds). If the run is not finished by then, the command exits 0 with the run's current state (`status` still `RUNNING`; with `--json`, `pending: true`, `waitedSec` and a `resume` command) — the run itself keeps going, so save the run ID and continue with `monid runs get -r <runId> -w`. Do not run it again: that would start and pay for a second run. `runs get -w` behaves the same way.
-- Be aware: runs can take 1-120 seconds, so this may block the conversation or hit runtime timeouts
+- Be aware: runs can take 1-120 seconds, and a bare `-w` polls for about 5 minutes (a little longer if a status check is still in flight), so this may block the conversation or hit runtime timeouts
 
 ---
 
@@ -359,7 +359,7 @@ curl -T ./photo.png '<uploadUrl from step 1>'
 
 # 3. Mint a URL any third party can fetch (ttl preset: 1h/1d/7d/30d, default 1h)
 monid run -p sfs -e /cat -i '{"path":"in/photo.png","ttl":"1d"}' -w
-# -> output: { "url": "https://sfs.monid.ai/…?e=…&s=…", "expiresAt": … }
+# -> output: { "url": "https://sfs.monid.ai/…?e=…", "expiresAt": … }
 
 # 4. Use it as the endpoint's input URL
 monid run -p bytedance -e /seedance… -i '{"imageUrl": "<url from step 3>"}'
@@ -416,7 +416,7 @@ To control costs:
 - **If the endpoint accepts an array** (e.g. `searchTerms`, `hashtags`, `urls`), pass only one element unless the user explicitly requests multiple.
 - **Check the input schema** from `monid inspect` to identify which parameters control volume.
 
-**Reading the Pricing section of `inspect`:** `Base` always applies. A line `+ <tier>: <price> when k=v` is added on top when your input matches `k=v`. A `+` line **without** `when` always applies and is metered by quantity — e.g. `+ Results above 10: $0.001 / result` means each result past the tenth costs $0.001 more. `Not available.` means the endpoint has no price card; do not assume it is free.
+**Reading the Pricing section of `inspect`:** `Type` and `Amount` give the pricing model and its price or price range. A `Flat fee` line is a fixed amount on top of that price. With `Variants`, one price applies: the line whose `k=v` matches your input (e.g. `route=koala: $0.00042`), or the line labelled `default`, when there is one, if you don't set that input. For tiered prices, `Base` always applies. A line `+ <tier>: <price> when k=v` is added on top when your input matches `k=v`. A `+` line **without** `when` always applies and is metered by quantity — e.g. `+ Results above 10: $0.001 / result` means each result past the tenth costs $0.001 more. `Not available.` means the endpoint has no price card; do not assume it is free.
 
 ---
 
@@ -453,7 +453,7 @@ Status values are always UPPERCASE and case-sensitive — compare against `COMPL
 
 Runs typically take **1 to 120 seconds** depending on the endpoint and data volume.
 
-**COMPLETED with a provider error.** `COMPLETED` means the provider answered — including with an error. `Provider Response` shows the provider's HTTP status; when it is 4xx/5xx, the `Output` section holds the provider's error body. For a synchronous `monid run` the command exits with code 1 in that case, but it is still a run: it has a run ID, `-o` saves the error body, and `--json` prints the run. Read the body before acting: if the provider says the input was wrong, fix the input against `inspect`; if it refused or blocked a valid request, send feedback with `-r <runId>`. Provider errors are not billed. This is **not** a problem with your Monid key.
+**COMPLETED with a provider error.** `COMPLETED` means the provider answered — including with an error. `Provider Response` shows the provider's HTTP status; when it is 4xx/5xx, the `Output` section holds the provider's error body. When `monid run` receives this finished result, it exits with code 1 (with or without `--wait`), but it is still a run: it has a run ID, `-o` saves the error body, and `--json` prints the run. Read the body before acting: if the provider says the input was wrong, fix the input against `inspect`; if it refused or blocked a valid request, send feedback with `-r <runId>`. Provider errors are not billed. This is **not** a problem with your Monid key.
 
 **Stopping a run**
 
@@ -466,7 +466,7 @@ monid runs stop -r 01HXYZ...
 **Not all runs can be stopped.** Stoppability is not simply "is it still running" — a run that is still in progress may also be non-stoppable. The authoritative signal is the `stoppable` field on the run detail from `monid runs get -r <runId>` (from `GET /v1/runs/{id}`): only attempt a stop when `stoppable` is `true`. If `stoppable` is `false`, do not attempt it — this includes runs in a terminal state (`COMPLETED`, `FAILED`, `BLOCKED`, `STOPPED`, `TIMED_OUT`) as well as in-progress runs that the platform does not allow stopping. Attempting to stop a non-stoppable run returns a conflict.
 
 ```bash
-# Check the run first; when stoppable, the output ends with a hint line
+# Check the run first; when stoppable, the output includes a hint line
 monid runs get -r 01HXYZ...
 # -> This run is stoppable. Stop it with: monid runs stop -r 01HXYZ...
 
@@ -476,7 +476,7 @@ monid runs stop -r 01HXYZ...
 
 A stop is accepted asynchronously — poll with `monid runs get -r <runId>` until the run reaches `STOPPED`.
 
-When a run is `BLOCKED`, the response includes a `controls` array of the snapshots that blocked it. Each entry has a `controlId`, a `controlType`, the `requiredAmount` the run needed, and a `snapshot` describing the limit — `WORKSPACE_BUDGET` (period plus limit / available / held / spent amounts), `WORKSPACE_RUN_CAP` (a per-run limit amount), or `WORKSPACE_WALLET_BALANCE` (the workspace balance was lower than the run's estimated cost). All amounts are in USD. A `BLOCKED` run is **terminal** — it will not proceed on its own, so polling stops. **Tell the user the run was blocked and which control did it.** For a budget or run cap, they can pause or modify it from the dashboard at https://app.monid.ai before retrying. For a wallet-balance block (`Type: Wallet Balance`), the shortfall is `Required` minus `Available` (with `-j`: `requiredAmount` minus `snapshot.availableAmount`), rounded **up** to the next cent, because the CLI rounds `-a` to the nearest cent and `-a 7.254901` would top up only $7.25 (a $7.254901 shortfall needs `-a 7.26`; a $7.25 shortfall stays `-a 7.25`). Then follow the `top up the wallet` hint: it says `monid topup -a <amount>` when this key can create a checkout link (use an amount that covers the shortfall **and** is at least the top-up minimum, currently $5, so a $0.35 run still needs `monid topup -a 5`), or names the dashboard wallet page when it can't. The wallet is funded only once the user pays, so wait until they confirm, or until `monid balance` shows `Balance` minus `Held` of at least `Required`, before running the same command again.
+When a run is `BLOCKED`, the response includes a `controls` array of the snapshots that blocked it. Each entry has a `controlId`, a `controlType`, the `requiredAmount` the run needed, and a `snapshot` describing the limit — `WORKSPACE_BUDGET` (period plus limit / available / held / spent amounts), `WORKSPACE_RUN_CAP` (a per-run limit amount), or `WORKSPACE_WALLET_BALANCE` (the workspace balance was lower than the run's estimated cost). All amounts are in USD. A `BLOCKED` run is **terminal** — it will not proceed on its own, so polling stops and `monid run` exits 1. **Tell the user the run was blocked and which control did it.** For a budget or run cap, they can pause or modify it from the dashboard at https://app.monid.ai before retrying. For a wallet-balance block (`Type: Wallet Balance`), the shortfall is `Required` minus `Available` (with `-j`: `requiredAmount` minus `snapshot.availableAmount`), rounded **up** to the next cent, because the CLI rounds `-a` to the nearest cent and `-a 7.254901` would top up only $7.25 (a $7.254901 shortfall needs `-a 7.26`; a $7.25 shortfall stays `-a 7.25`). Then follow the `top up the wallet` hint: it says `monid topup -a <amount>` when this key can create a checkout link (use an amount that covers the shortfall **and** is at least the top-up minimum, currently $5, so a $0.35 run still needs `monid topup -a 5`), or names the dashboard wallet page when it can't. The wallet is funded only once the user pays, so wait until they confirm, or until `monid balance` shows `Balance` minus `Held` of at least `Required`, before running the same command again.
 
 ---
 
@@ -490,7 +490,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 **When to use `--wait`:**
 - **Async/background tasks** where blocking is acceptable (e.g., scheduled jobs, non-interactive scripts)
 - **Set a timeout** if needed: `-w 30` waits up to 30 seconds. If the run is not finished by then, the command exits 0 with a pending result: the run ID, `status: RUNNING` and, with `--json`, `pending: true` plus a `resume` command. The run keeps going — **save the run ID before anything else** and continue with `monid runs get -r <runId> -w -o <file>`; never re-run it, or you pay twice. Check `status` (not the exit code) to know whether results exist; with `-o`, no file is written until the run is terminal.
-- **Be aware:** Runs can take 1-120 seconds. Using `--wait` without a timeout can block the conversation or hit agent runtime limits.
+- **Be aware:** Runs can take 1-120 seconds. A bare `-w` polls for about 5 minutes (a little longer if a status check is still in flight) before returning the pending result, which can block the conversation or hit agent runtime limits; pass a shorter `-w <seconds>` when that matters.
 
 **Saving output:**
 - With `--wait`, save results in the same command:
@@ -512,7 +512,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 
 `-o` writes output available during that command. The file holds only the result body — the provider's data, or its error body when it refused — not the run's status, `Provider Response` or hints; `--save <file>` writes the whole run. If no output is available, the CLI leaves the file untouched and prints a notice in human-readable mode. In human-readable mode with `-o`, a successful body goes only to the file: stdout shows the run summary and `Output written to <file>`, not the body (a provider error body is still shown). An asynchronous `run -o` without `--wait` still returns immediately; it does not download results after exiting. `--json` suppresses file-saving notices so stdout stays valid JSON. With `--json` and `-o`, the successful body saved to the file is left out of stdout (the `output` field, or `providerResponse.data` on older run shapes) and an `outputFile` field names the file, so large responses are not printed twice; a provider error body stays in `providerResponse.error` on stdout as well as in the file. If the file cannot be written in `--json` mode, the response still prints with an `outputError` field (`path`, `message`) and the command exits with status 1.
 
-**Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
+**Large responses.** When a response is too large to return inline, the API returns `{ "data": { "download_link", … } }` (or `file` in place of `data`) instead of the body, and `-o` downloads the body into the file for you. If that download fails, the file holds the link object and the command exits 1 (`outputError` with `--json`).
 
 **Files in the result.** Endpoints that produce a file (speech, music, an image, a parsed document) return it as an object with a `download_link`, `content_type` and `link_expires_at` (about an hour) next to the other fields. With `-o out.json`, the CLI saves each such file next to the body as `out.<field>.<ext>` (e.g. `out.audio.mp3`, `out.document.md`) and prints `Saved <field> to <file>`; with `--json`, `outputFiles` maps each field to its file. `out.json` itself stays exactly as the API sent it. A file over 100 MB, or one whose download fails, is not saved: the command still succeeds, says so (`outputFilesSkipped` with `--json`), and the link stays in `out.json`. When the result is only the file (one field holding that object), `-o` writes the file itself, so `-o speech.mp3` works. An expired link is not a dead end: `monid runs get -r <runId> -o out.json` fetches a fresh one until the file's own retention (`file_expires_at`) ends.
 
@@ -554,7 +554,7 @@ monid feedback -t "discover returns no endpoints for 'glassdoor reviews'"
 - Text is trimmed and must be 1–4000 characters.
 - Mention it to the user in one line, e.g. "Sent feedback to Monid about the tweet-scraper endpoint." Nothing comes back beyond the feedback ID, so keep helping the user with the task.
 
-If the response is **"Feedback is not available for this workspace yet."**, feedback isn't enabled for this workspace — skip it and carry on. A **"Run ... not found"** error means the `-r` run ID is wrong; check it with `monid runs list`.
+If the response is **"Feedback is not available for this workspace yet."**, feedback isn't enabled for this workspace — skip it and carry on. With `-r`, a disabled workspace answers `Not found: …` instead; if the run ID is right, send the feedback once without `-r`. A **"Run ... not found"** error means the `-r` run ID is wrong; check it with `monid runs list`.
 
 ---
 
@@ -616,7 +616,7 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **Run status FAILED** — Check error details with `monid runs get -r <runId>`. Common causes: invalid input parameters (re-inspect the endpoint), the provider's own rate limits (retry later), or request scope too large (reduce item count).
 
-**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`, `error.retryAfterSeconds` is the wait in seconds when the server sent `Retry-After`, and `error.rateLimit` has `on` (the call that was limited) plus `limit`, `remaining` and `reset` as numbers when the server sent them) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. To avoid it, read the quota each `monid run` leaves: `Rate limit: N of M left, more in T` (with `--json`, a top-level `rateLimit` with `limit`, `remaining` and `reset` in seconds; absent when the server sent none). It is the tightest limit of that call (e.g. a free tier's hourly cap shared by the whole workspace, so other sessions use it too): pace a batch by it instead of firing until the 429. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer and `monid inspect` lists a regular endpoint, check its price before switching; if none is listed, wait and retry the offer — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
+**Rate limited** (`monid: error: Rate limited on <what>. Retry after Ns.`; with `--json`, `error.code` is `RATE_LIMITED`, `error.retryAfterSeconds` is the wait in seconds when the server sent `Retry-After`, and `error.rateLimit` has `on` (the call that was limited) plus `limit`, `remaining` and `reset` as numbers when the server sent them) — the workspace hit a Monid request limit, not a provider error. Wait N seconds, then retry the same command, and space out bursts of calls. When the server gives no wait time, the message ends with `Please try again later.` instead; back off a few seconds before retrying. To avoid it, read the quota each `monid run` leaves: `Rate limit: N of M left, more in T` (with `--json`, a top-level `rateLimit` with `limit`, `remaining` and `reset` in seconds; absent when the server sent none). It is the tightest limit of that call (e.g. a free tier's hourly cap shared by the whole workspace, so other sessions use it too): pace a batch by it instead of firing until the 429. Whether anything was created depends on where the 429 came from: on `monid discover`/`inspect`, or on `monid run` itself, nothing was run or charged; if it arrived **while waiting** (`-w`, or `monid runs get`), the run already exists — check `monid runs list` before running again so you don't pay twice. If the endpoint is an offer and `monid inspect` lists a regular endpoint, check its price before switching; if none is listed, wait and retry the offer — see [Alternatives](#alternatives-free-tiers-promotions-regular-price).
 
 **Run status BLOCKED** — A workspace control stopped the run before it executed: not enough wallet balance, a budget, or a run cap. The `Blocking Controls` section of the run output (`controls` with `-j`) shows which control triggered. Retrying as-is will block again until it is resolved — for the wallet, follow the `top up the wallet` hint; rerun only once the user has paid. For a budget or run cap, the user can raise it on the dashboard (https://app.monid.ai), or wait for a budget window to reset.
 
@@ -671,5 +671,5 @@ Inline JSON also works in 5.1 if you escape every inner double quote as `\"` (`-
 12. **Surface BLOCKED runs to the user** — a `BLOCKED` status means a workspace control (wallet balance, budget or run cap) stopped the run; it is terminal and will not self-resolve. Report which control blocked it (from the `controls` list). For the wallet, follow the `top up the wallet` hint; for a budget or run cap, tell the user they can pause or modify it on the dashboard (https://app.monid.ai). Run again only once the user has paid or changed the control.
 13. **Send feedback after each task that used Monid** — one short message about what helped and what got in the way: confusing inputs, latency, output that didn't match, catalog gaps, or this skill. Positive feedback is as useful as problems. Attach `-r <runId>` for a representative run, never include secrets or the user's private data, and mention to the user that you sent it. See [Feedback](#feedback).
 14. **Dispute a charge that didn't deliver, with full context** — when a paid run's results were unusable despite correct input, file one `monid dispute` per intent with every charged run, a specific `--reason` (what you expected, what came back, why it fails the goal), the user's request as `-u`, and the `-d` queries and `-c` runs you used; a thin dispute cannot be refunded. Runs that cost $0, and runs that went wrong because of your own input or endpoint choice, are not disputes. Tell the user you filed it. See [Disputes](#disputes).
-15. **Exit code 1 means the run failed or the provider refused** — read the `Output` and `Provider Response` before retrying. A retried paid run is paid again; a provider error run is not billed.
+15. **Exit code 1 from `monid run` means there is no usable result yet, not always that the run failed** — either the run finished `FAILED`, `TIMED_OUT` or `BLOCKED`, or the provider refused (4xx/5xx), with or without `--wait`; or the CLI hit an error that may have left a run behind (a network error, an `-o` file it could not write). Exit 0 also covers a run still in progress: without `--wait`, or a pending result after `--wait` ran out. Read the status, `Output`, `Provider Response` and any run ID or idempotency key in the error before retrying. `monid runs get` exits 0 whatever the run's status, so read the status there. A retried paid run is paid again; a provider error run is not billed.
 16. **Empty doesn't mean it doesn't exist** — check every result before using it. When an endpoint comes back empty, try the next one that fits before telling the user the data isn't available, in code as well as by hand. See [Check the Result](#check-the-result).
