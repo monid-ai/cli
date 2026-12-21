@@ -265,7 +265,7 @@ monid balance
 
 **Using `--wait`:**
 
-`--wait` blocks until the run finishes, polling with built-in exponential backoff. A bare `-w` stops waiting after 5 minutes; `-w <seconds>` sets your own limit:
+`--wait` blocks until the run finishes, polling with built-in exponential backoff. A bare `-w` stops polling after about 5 minutes; `-w <seconds>` sets your own polling limit. The limit is not a hard bound: a status check already in flight when it passes still finishes, so the command can return a little later:
 
 ```bash
 # This will block for the entire duration
@@ -277,7 +277,7 @@ monid run -p apify -e /apidojo/tweet-scraper \
 **When to use `--wait`:**
 - Async/background tasks where blocking is acceptable
 - You can set a timeout: `-w 30` (wait max 30 seconds). If the run is not finished by then, the command exits 0 with the run's current state (`status` still `RUNNING`; with `--json`, `pending: true`, `waitedSec` and a `resume` command) — the run itself keeps going, so save the run ID and continue with `monid runs get -r <runId> -w`. Do not run it again: that would start and pay for a second run. `runs get -w` behaves the same way.
-- Be aware: runs can take 1-120 seconds, and a bare `-w` waits up to 5 minutes, so this may block the conversation or hit runtime timeouts
+- Be aware: runs can take 1-120 seconds, and a bare `-w` polls for about 5 minutes (a little longer if a status check is still in flight), so this may block the conversation or hit runtime timeouts
 
 ---
 
@@ -490,7 +490,7 @@ When a run is `BLOCKED`, the response includes a `controls` array of the snapsho
 **When to use `--wait`:**
 - **Async/background tasks** where blocking is acceptable (e.g., scheduled jobs, non-interactive scripts)
 - **Set a timeout** if needed: `-w 30` waits up to 30 seconds. If the run is not finished by then, the command exits 0 with a pending result: the run ID, `status: RUNNING` and, with `--json`, `pending: true` plus a `resume` command. The run keeps going — **save the run ID before anything else** and continue with `monid runs get -r <runId> -w -o <file>`; never re-run it, or you pay twice. Check `status` (not the exit code) to know whether results exist; with `-o`, no file is written until the run is terminal.
-- **Be aware:** Runs can take 1-120 seconds. A bare `-w` waits up to 5 minutes before returning the pending result, which can block the conversation or hit agent runtime limits; pass a shorter `-w <seconds>` when that matters.
+- **Be aware:** Runs can take 1-120 seconds. A bare `-w` polls for about 5 minutes (a little longer if a status check is still in flight) before returning the pending result, which can block the conversation or hit agent runtime limits; pass a shorter `-w <seconds>` when that matters.
 
 **Saving output:**
 - With `--wait`, save results in the same command:
