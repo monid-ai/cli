@@ -67,10 +67,14 @@ describe('parseJsonArg', () => {
     // An apostrophe gets double quotes: PowerShell can't run 'O'\''Brien'.
     const apostrophe = file("o'brien.json", '{}');
     expect(() => parseJsonArg(apostrophe, '--query')).toThrow(`--query-file "${apostrophe}"`);
-    // Bash turns \\ into \ inside double quotes: a backslash pair keeps single quotes.
+    expect(() => parseJsonArg('missing.json', '-i')).toThrow(/-i takes a JSON string.*-f <path>/);
+  });
+
+  // Bash quoting only; on Windows a backslash in a name is a path separator.
+  it.skipIf(process.platform === 'win32')('keeps single quotes for a name with a backslash pair', () => {
+    // Bash turns \\ into \ inside double quotes, so this name can't use them.
     const pair = file("o'brien\\\\q.json", '{}');
     expect(() => parseJsonArg(pair, '--query')).toThrow(`--query-file '${pair.replace(/'/g, "'\\''")}'`);
-    expect(() => parseJsonArg('missing.json', '-i')).toThrow(/-i takes a JSON string.*-f <path>/);
   });
 
   it('keeps the parser message for other errors', () => {
