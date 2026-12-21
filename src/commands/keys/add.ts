@@ -16,7 +16,18 @@ async function readKeyInteractively(json?: boolean): Promise<string> {
   if (json) {
     throw new Error('Cannot prompt for the key in --json mode. Pass -k or pipe it on stdin.');
   }
+  // A CI job can have a pseudo terminal that nobody types into: a prompt
+  // there would wait forever.
+  if (isCI(process.env)) {
+    throw new Error('Cannot prompt for the key in CI. Pass -k or pipe it on stdin.');
+  }
   return await Secret.prompt('API key');
+}
+
+/** `CI` set to anything but an empty string, `0` or `false` (the de facto convention). */
+export function isCI(env: NodeJS.ProcessEnv): boolean {
+  const ci = env.CI?.trim().toLowerCase();
+  return !!ci && ci !== '0' && ci !== 'false';
 }
 
 export const keysAddCommand = new Command()

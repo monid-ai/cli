@@ -73,11 +73,13 @@ Alternatively, provide the command above for them to run themselves.
 
 To keep the key out of shell history and process lists, leave `-k` off: `monid keys add -l main` reads the key from stdin when piped, or from a hidden prompt in a terminal. To use a key without storing it anywhere (hosted agents, CI, project-local setups), set the `MONID_API_KEY` environment variable instead — the CLI uses it ahead of any stored key.
 
-4. Verify the key is configured:
+4. Verify the key works:
 
 ```bash
-monid keys list
+monid whoami
 ```
+
+This checks whichever key the CLI will use, a stored one or `MONID_API_KEY`. `monid keys list` shows only stored keys.
 
 For scripted or agent use, set `NO_COLOR=1` to disable ANSI color codes in output.
 

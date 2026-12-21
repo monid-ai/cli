@@ -3,6 +3,7 @@ import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isCI } from '../../src/commands/keys/add.js';
 
 const ENTRY = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
 
@@ -82,6 +83,15 @@ describe('MONID_API_KEY', () => {
     expect(r.err + r.out).toContain('MONID_API_KEY');
     expect(seenAuth.length).toBe(0);
   });
+
+  it('rejects a value with a line break inside, without echoing or sending it', async () => {
+    seenAuth.length = 0;
+    const r = await monid(['whoami', '-j'], { MONID_API_KEY: 'monid_test_secret123\nextra' }, tmp());
+    expect(r.code).not.toBe(0);
+    expect(r.err + r.out).toContain('MONID_API_KEY');
+    expect(r.err + r.out).not.toContain('secret123');
+    expect(seenAuth.length).toBe(0);
+  });
 });
 
 describe('keys add without -k', () => {
@@ -92,5 +102,23 @@ describe('keys add without -k', () => {
     expect(readFileSync(join(home, 'monid', 'credentials.yaml'), 'utf8')).toContain(
       'key: monid_test_piped\n',
     );
+  });
+
+  it('rejects a piped value with two lines instead of storing it', async () => {
+    const home = tmp();
+    const r = await monid(['keys', 'add', '-l', 'main'], {}, home, 'monid_test_piped\nsecond line\n');
+    expect(r.code).not.toBe(0);
+    expect(existsSync(join(home, 'monid', 'credentials.yaml'))).toBe(false);
+  });
+});
+
+describe('isCI', () => {
+  it('is on for CI=true or 1, off when unset, empty, 0 or false', () => {
+    expect(isCI({ CI: 'true' })).toBe(true);
+    expect(isCI({ CI: '1' })).toBe(true);
+    expect(isCI({})).toBe(false);
+    expect(isCI({ CI: '' })).toBe(false);
+    expect(isCI({ CI: '0' })).toBe(false);
+    expect(isCI({ CI: 'False' })).toBe(false);
   });
 });

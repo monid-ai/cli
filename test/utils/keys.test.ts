@@ -18,6 +18,12 @@ describe('validateApiKeyFormat', () => {
     expect(validateApiKeyFormat('')).toBe(false);
   });
 
+  it('rejects keys with whitespace inside', () => {
+    expect(validateApiKeyFormat('monid_live_abc\nextra')).toBe(false);
+    expect(validateApiKeyFormat('monid_live_abc\r\n')).toBe(false);
+    expect(validateApiKeyFormat('monid_live_a bc')).toBe(false);
+  });
+
   it('rejects keys not starting with monid', () => {
     expect(validateApiKeyFormat('other_live_abc123')).toBe(false);
     expect(validateApiKeyFormat('sk_live_abc123')).toBe(false);
