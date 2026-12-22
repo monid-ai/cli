@@ -43,3 +43,6 @@ export const NPM_REGISTRY_URL =
   'https://registry.npmjs.org/@monid-ai/cli/latest';
 
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/** Show the 'Update available' notice at most this often (per new version). */
+export const UPDATE_NOTICE_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours

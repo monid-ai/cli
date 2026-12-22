@@ -55,6 +55,7 @@ function stdout(): string {
 
 /** Run the CLI and return what it printed to stdout; `process.exitCode` is this call's. */
 async function monid(args: string[]): Promise<string> {
+  writeConfig(); // each call is a first command of the day, so each gets the update note
   logs.mockClear();
   process.exitCode = 0;
   await cli.parse(args);
@@ -68,16 +69,23 @@ function withoutNotes(out: string): unknown {
   return rest;
 }
 
+/**
+ * A fresh check keeps the CLI off npm; a newer latest_version makes --json
+ * add its update note, which the saved file must not carry. Rewritten before
+ * every call: the notice is shown once a day, and the CLI records when.
+ */
+function writeConfig(): void {
+  writeFileSync(join(dir, 'monid', 'config.yaml'),
+    `active_key: test\nlast_update_check: "${new Date().toISOString()}"\nlatest_version: "99.0.0"\n`);
+}
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'monid-command-save-'));
   savePath = join(dir, "saved run's document.json");
   process.env.XDG_CONFIG_HOME = dir;
   const configDir = join(dir, 'monid');
   mkdirSync(configDir);
-  // A fresh check keeps the CLI off npm; a newer latest_version makes --json
-  // add its update note, which the saved file must not carry.
-  writeFileSync(join(configDir, 'config.yaml'),
-    `active_key: test\nlast_update_check: "${new Date().toISOString()}"\nlatest_version: "99.0.0"\n`);
+  writeConfig();
   writeFileSync(join(configDir, 'credentials.yaml'),
     'keys:\n  test:\n    key: test-key\n    prefix: test\n    added_at: "2026-10-26T00:00:00.000Z"\n');
   logs = spyOn(console, 'log').mockImplementation(() => {});

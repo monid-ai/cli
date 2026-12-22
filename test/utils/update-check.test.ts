@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import {
   applyUpdateNote,
+  detectPackageManager,
   fetchLatestVersion,
   getUpdateMessage,
   isNewerVersion,
@@ -39,12 +40,47 @@ describe('isNewerVersion', () => {
 });
 
 describe('getUpdateMessage', () => {
-  it('updates with npm install @latest and no longer sends agents to download the skill', () => {
+  it('updates with npm install @latest for an npm install', () => {
     // The skill ships in the package now; its Setup steps write it out with `monid skill get`.
-    expect(getUpdateMessage(info)).toEqual([
+    expect(getUpdateMessage(info, 'npm')).toEqual([
       'Update available: 1.0.0 → 1.1.0.',
       'Run `npm install -g @monid-ai/cli@latest` to update monid-cli.',
     ]);
+  });
+
+  it('suggests pnpm for a pnpm install', () => {
+    expect(getUpdateMessage(info, 'pnpm')[1]).toBe('Run `pnpm add -g @monid-ai/cli@latest` to update monid-cli.');
+  });
+
+  it('suggests yarn and bun for their installs', () => {
+    expect(getUpdateMessage(info, 'yarn')[1]).toContain('`yarn global add @monid-ai/cli@latest`');
+    expect(getUpdateMessage(info, 'bun')[1]).toContain('`bun add -g @monid-ai/cli@latest`');
+  });
+
+  it('lists both npm and pnpm when the package manager is unknown', () => {
+    expect(getUpdateMessage(info, null)[1]).toBe(
+      'Run `npm install -g @monid-ai/cli@latest` (or `pnpm add -g @monid-ai/cli@latest`) to update monid-cli.',
+    );
+  });
+});
+
+describe('detectPackageManager', () => {
+  it('recognises the global install directory of each package manager', () => {
+    expect(detectPackageManager('/usr/local/lib/node_modules/@monid-ai/cli/dist/index.js')).toBe('npm');
+    expect(detectPackageManager('C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@monid-ai\\cli\\dist\\index.js')).toBe('npm');
+    expect(detectPackageManager(
+      '/home/me/.local/share/pnpm/global/5/.pnpm/@monid-ai+cli@1.0.0/node_modules/@monid-ai/cli/dist/index.js',
+    )).toBe('pnpm');
+    expect(detectPackageManager(
+      'C:\\Users\\me\\AppData\\Local\\pnpm\\global\\5\\node_modules\\@monid-ai\\cli\\dist\\index.js',
+    )).toBe('pnpm');
+    expect(detectPackageManager('/home/me/.bun/install/global/node_modules/@monid-ai/cli/dist/index.js')).toBe('bun');
+    expect(detectPackageManager('/home/me/.config/yarn/global/node_modules/@monid-ai/cli/dist/index.js')).toBe('yarn');
+  });
+
+  it('returns null when the path gives no hint', () => {
+    expect(detectPackageManager('/home/me/src/cli/src/index.ts')).toBeNull();
+    expect(detectPackageManager(undefined)).toBeNull();
   });
 });
 

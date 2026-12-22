@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import chalk from 'chalk';
 import { VERSION, NPM_REGISTRY_URL } from '../config/constants.js';
 
@@ -61,13 +62,62 @@ export function isNewerVersion(current: string, latest: string): boolean {
   return false;
 }
 
-/**
- * Build the human-readable update message string.
- */
-export function getUpdateMessage(info: UpdateInfo): string[] {
+export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
 
+const PACKAGE = '@monid-ai/cli@latest';
+
+/** The global-install command for each package manager. */
+export const UPDATE_COMMANDS: Record<PackageManager, string> = {
+  npm: `npm install -g ${PACKAGE}`,
+  pnpm: `pnpm add -g ${PACKAGE}`,
+  yarn: `yarn global add ${PACKAGE}`,
+  bun: `bun add -g ${PACKAGE}`,
+};
+
+/**
+ * Guess which package manager installed the running CLI from the path of the
+ * script being run (`process.argv[1]`, symlinks resolved). Each manager keeps
+ * global packages under a recognisable directory:
+ *   pnpm: .../pnpm/global/<n>/.pnpm/... or .../.pnpm/...
+ *   yarn: .../yarn/global/node_modules/...  (or .config/yarn/global)
+ *   bun:  ~/.bun/install/global/node_modules/...
+ *   npm:  <prefix>/lib/node_modules/@monid-ai/cli/... (no marker of the others)
+ * Returns null when the path gives no hint (e.g. run from a source checkout).
+ */
+export function detectPackageManager(scriptPath: string | undefined = resolveScriptPath()): PackageManager | null {
+  if (!scriptPath) return null;
+  const p = scriptPath.replace(/\\/g, '/').toLowerCase();
+  if (/\/\.?pnpm\//.test(p)) return 'pnpm';
+  if (/\/\.bun\//.test(p)) return 'bun';
+  if (/\/\.?yarn\//.test(p)) return 'yarn';
+  if (p.includes('/node_modules/@monid-ai/cli/')) return 'npm';
+  return null;
+}
+
+function resolveScriptPath(): string | undefined {
+  const script = process.argv[1];
+  if (!script) return undefined;
+  try {
+    return realpathSync(script);
+  } catch {
+    return script;
+  }
+}
+
+/**
+ * Build the human-readable update message string. The update command matches
+ * the package manager that installed the CLI; when that cannot be told, both
+ * the npm and pnpm commands are listed.
+ */
+export function getUpdateMessage(
+  info: UpdateInfo,
+  pm: PackageManager | null = detectPackageManager(),
+): string[] {
+  const how = pm
+    ? `Run \`${UPDATE_COMMANDS[pm]}\``
+    : `Run \`${UPDATE_COMMANDS.npm}\` (or \`${UPDATE_COMMANDS.pnpm}\`)`;
   return [`Update available: ${info.currentVersion} \u2192 ${info.latestVersion}.`,
-    `Run \`npm install -g @monid-ai/cli@latest\` to update monid-cli.`];
+    `${how} to update monid-cli.`];
 }
 
 /**
