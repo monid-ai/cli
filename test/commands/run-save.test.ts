@@ -185,6 +185,65 @@ describe('monid run --save', () => {
   });
 });
 
+describe('monid run --save records the input it sent', () => {
+  // POST /v1/run answers without the run's input; only GET /v1/runs/:id has it.
+  const sent = { body: { email: 'a@b.co' }, queryParams: { fast: true } };
+  const INPUT = ['-i', JSON.stringify(sent.body), '--query', JSON.stringify(sent.queryParams)];
+  const accepted = {
+    runId: RUN_ID,
+    provider: 'contactout',
+    endpoint: '/v1/email/verify',
+    status: 'READY',
+    price: { type: 'PER_CALL', amount: 0.01 },
+    createdAt: '2026-10-15T05:25:47.649Z',
+  };
+  /** `doc` with `input` right after `endpoint`, where the run detail has it. */
+  const withInput = ({ runId, provider, endpoint, ...rest }: Record<string, unknown>, input: unknown) =>
+    ({ runId, provider, endpoint, input, ...rest });
+
+  const cases = [
+    { name: 'a sync run', status: 200, body: completed(200) },
+    { name: 'a provider 4xx', status: 403, body: completed(403) },
+    { name: 'an async run accepted without --wait', status: 202, body: accepted },
+  ];
+
+  for (const { name, status, body } of cases) {
+    for (const json of [false, true]) {
+      it(`saves ${name} with its input${json ? ' (JSON mode)' : ''}`, async () => {
+        replies['POST /v1/run'] = { status, body };
+        const mode = json ? ['-j'] : [];
+
+        const plain = await monid([...RUN, ...INPUT, ...mode]);
+        const withSave = await monid([...RUN, ...INPUT, '--save', savePath, ...mode]);
+
+        expect(JSON.parse(readFileSync(savePath, 'utf-8'))).toEqual(withInput(body, sent));
+        expect(Object.keys(JSON.parse(readFileSync(savePath, 'utf-8')))[3]).toBe('input');
+        // stdout stays the run as the API sent it.
+        expect(withSave).toBe(plain);
+        if (json) expect(withoutNotes(withSave)).toEqual(body);
+      });
+    }
+  }
+
+  it('keeps the input the API returned after --wait', async () => {
+    const stored = { body: { email: 'a@b.co' } }; // as stored, e.g. secrets redacted
+    replies['POST /v1/run'] = { status: 202, body: accepted };
+    replies[`GET /v1/runs/${RUN_ID}`] = { status: 200, body: completed(200, { input: stored }) };
+
+    await monid([...RUN, ...INPUT, '-w', '--save', savePath, '-j']);
+
+    expect(JSON.parse(readFileSync(savePath, 'utf-8'))).toEqual(completed(200, { input: stored }));
+  });
+
+  it('adds no input when none was sent', async () => {
+    replies['POST /v1/run'] = { status: 200, body: completed(200) };
+
+    await monid([...RUN, '--save', savePath, '-j']);
+
+    expect(readFileSync(savePath, 'utf-8')).toBe(JSON.stringify(completed(200), null, 2));
+  });
+});
+
 describe('--save next to -o', () => {
   for (const json of [false, true]) {
     it(`writes both files, -o unchanged${json ? ' (JSON mode)' : ''}`, async () => {
