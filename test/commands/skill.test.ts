@@ -129,3 +129,26 @@ describe('monid skill get', () => {
     expect(filesUnder(home)).toEqual([]);
   });
 });
+
+describe('monid skill', () => {
+  /** Help output with colors stripped. */
+  function help(...args: string[]): { exitCode: number; text: string } {
+    const r = monid(...args);
+    return { exitCode: r.exitCode, text: r.stdout.toString().replace(/\x1b\[[0-9;]*m/g, '') };
+  }
+
+  it('without a subcommand points at `monid skill get` and shows how to save the skill', () => {
+    const r = help('skill');
+
+    expect(r.exitCode).toBe(0);
+    expect(r.text).toContain('run "monid skill get"');
+    expect(r.text).toContain('monid skill get -o <skills dir>/monid/SKILL.md');
+  });
+
+  it('is listed in `monid --help` with `monid skill get`', () => {
+    const r = help('--help');
+
+    expect(r.exitCode).toBe(0);
+    expect(r.text).toMatch(/skill\s+- Get the Monid skill that ships with this CLI: run "monid skill get"\./);
+  });
+});
