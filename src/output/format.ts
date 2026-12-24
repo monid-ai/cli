@@ -14,7 +14,6 @@ import type {
   ControlSnapshot,
   DiscoverResponse,
   DiscoverResult,
-  EndpointByok,
   EndpointInput,
   EndpointMetrics,
   InspectResponse,
@@ -119,6 +118,9 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
 export const BYOK_PRICE_LABEL = 'BYOK: vendor bills';
 export const BYOK_FALLBACK_ON = 'fallback on';
 export const BYOK_FALLBACK_OFF = 'fallback off';
+/** The first line of `Pricing` in inspect on a BYOK endpoint. "Section": a
+ *  price card can have a `Notes:` of its own. */
+export const BYOK_INSPECT_MARK = 'BYOK, see the Notes section';
 
 /**
  * The Price cell of a discover result. On a result with `byok` the run uses
@@ -229,7 +231,9 @@ export function formatInspectResult(data: InspectResponse): void {
 
   console.log();
   console.log(chalk.bold('Pricing'));
-  if (data.byok) formatInspectByok(data.byok);
+  // Who bills a call, and what the price card is for, is the API's own text:
+  // the first entry of Notes, printed under this section.
+  if (data.byok) console.log(`  ${BYOK_INSPECT_MARK}`);
   formatInspectPricing(data.price);
 
   formatInspectOffer(data);
@@ -265,22 +269,6 @@ export function formatInspectResult(data: InspectResponse): void {
   }
 
   console.log();
-}
-
-/**
- * The first lines of `Pricing` on an endpoint whose runs use the
- * workspace's own vendor credentials: the price card under them is not what
- * a call on them costs. The full text is the first entry of `Notes`.
- */
-function formatInspectByok(byok: EndpointByok): void {
-  console.log(
-    "  BYOK: runs on your workspace's own credentials. Monid charges nothing for a call on them; the vendor bills your account.",
-  );
-  console.log(
-    byok.fallback
-      ? "  Fallback on: if the vendor refuses them, the call can be repeated on Monid's key. The price below applies only to that fallback (see Notes)."
-      : "  Fallback off: if the vendor refuses them, the run ends with the vendor's answer. The price below is not charged.",
-  );
 }
 
 /**

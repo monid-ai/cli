@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BYOK_FALLBACK_OFF,
   BYOK_FALLBACK_ON,
+  BYOK_INSPECT_MARK,
   BYOK_PRICE_LABEL,
 } from '../src/output/format.js';
 
@@ -22,10 +23,11 @@ describe('SKILL.md: endpoints on the workspace\'s own credentials', () => {
     expect(start).toBeLessThan(skill.indexOf('\n## Commands'));
   });
 
-  it('quotes the words discover prints and names the -j field', () => {
+  it('quotes the words discover and inspect print and names the -j field', () => {
     expect(section).toContain(`\`${BYOK_PRICE_LABEL}\``);
     expect(section).toContain(`\`${BYOK_FALLBACK_ON}: <price>\``);
     expect(section).toContain(`\`${BYOK_FALLBACK_OFF}\``);
+    expect(section).toContain(`\`${BYOK_INSPECT_MARK}\``);
     expect(section).toContain('byok: { "enabled": true, "fallback": true }');
   });
 
@@ -41,6 +43,8 @@ describe('SKILL.md: endpoints on the workspace\'s own credentials', () => {
     expect(section).toContain('`maxCost: 0` rules out a paid fallback');
     expect(section).toContain('`monid run` has no option to send a `maxCost`, so with the CLI a paid fallback is possible');
     expect(section).toContain('"Fall back to Monid\'s key"');
+    // The settings route answers 403 to anyone but an admin.
+    expect(section).toContain('Only a workspace admin can rule it out');
   });
 
   it('tells the agent to say who bills such a call before any price', () => {

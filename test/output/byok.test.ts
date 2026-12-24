@@ -126,22 +126,16 @@ describe('inspect: an endpoint on the workspace\'s own credentials', () => {
   /** The `Pricing` section, up to the next section. */
   const pricing = (out: string) => out.slice(out.indexOf('Pricing'), out.indexOf('\n\n', out.indexOf('Pricing')));
 
-  it('opens Pricing with who bills a call and what the price card is for, before the card', () => {
-    const section = pricing(capture(() => formatInspectResult(inspect(true))));
-    const body = lines(section).slice(1);
-    expect(body[0]).toBe(
-      "  BYOK: runs on your workspace's own credentials. Monid charges nothing for a call on them; the vendor bills your account.",
-    );
-    expect(body[1]).toBe(
-      "  Fallback on: if the vendor refuses them, the call can be repeated on Monid's key. The price below applies only to that fallback (see Notes).",
-    );
-    expect(body[2]).toBe('  Type:   TIERED');
-  });
+  for (const fallback of [true, false]) {
+    it(`opens Pricing with one line that points to Notes, before the card (fallback ${fallback ? 'on' : 'off'})`, () => {
+      const section = pricing(capture(() => formatInspectResult(inspect(fallback))));
+      expect(lines(section).slice(1, 3)).toEqual(['  BYOK, see the Notes section', '  Type:   TIERED']);
+    });
+  }
 
-  it('with fallback off, says a refusal ends the run and the price card is not charged', () => {
-    const section = pricing(capture(() => formatInspectResult(inspect(false))));
-    expect(section).toContain("  Fallback off: if the vendor refuses them, the run ends with the vendor's answer. The price below is not charged.");
-    expect(section).not.toContain('Fallback on');
+  it('leaves who bills a call to the API: its note is the only place that says it', () => {
+    const out = capture(() => formatInspectResult(inspect(true)));
+    expect(out.match(/vendor bills/g)).toHaveLength(1);
   });
 
   it('keeps the API\'s note first in Notes', () => {

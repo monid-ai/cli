@@ -78,11 +78,12 @@ describe('monid inspect on a BYOK workspace', () => {
     expect(JSON.parse(out)).toEqual(INSPECT);
   });
 
-  it('Pricing says who bills a call before the price card', async () => {
+  it('Pricing points to Notes before the price card, and Notes says who bills a call', async () => {
     const { code, out } = await monid('inspect', '-p', 'exa', '-e', '/search');
     expect(code).toBe(0);
-    const byok = out.indexOf("BYOK: runs on your workspace's own credentials");
-    expect(byok).toBeGreaterThan(out.indexOf('Pricing'));
-    expect(byok).toBeLessThan(out.indexOf('Type:'));
+    const mark = out.indexOf('BYOK, see the Notes section');
+    expect(mark).toBeGreaterThan(out.indexOf('Pricing'));
+    expect(mark).toBeLessThan(out.indexOf('Type:'));
+    expect(out).toContain("- This endpoint runs on your workspace's own credentials: Monid charges nothing for a call on them, and the vendor bills your account.");
   });
 });
