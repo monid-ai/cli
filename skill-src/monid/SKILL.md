@@ -174,6 +174,14 @@ When `monid run` itself is rejected as **rate limited** on an offer, run `monid 
 
 `inspect` shows the same facts: an **Offer** section on a free tier or promotion (label, limits, regular endpoint; a promotion also shows the regular price) and an **Alternatives** section listing the other versions (on an offer, only its other offers: the regular endpoint is in the Offer section). With `-j`, discover results carry `alternatives` (each `{ endpoint, label, tags, price, limits }`), and a result that is itself an offer carries `label` and `limits`; inspect carries `offer` and `alternatives`.
 
+### Your Own Credentials (BYOK)
+
+A workspace can run some endpoints on its own account at the vendor. `discover` then shows `BYOK: vendor bills` in the row's Price cell, with `fallback on: <price>` or `fallback off` under it; `inspect` shows `BYOK, see the Notes section` at the top of Pricing and says the rest in Notes; with `-j`, the result carries `byok: { "enabled": true, "fallback": true }` (or `false`).
+
+- **A call on the workspace's own credentials is not charged by Monid: the vendor bills the workspace's account.** Never quote the price card as its cost, and never call it free. Asked what such a call costs, say who bills it first; mention the price card only as what a fallback is estimated from.
+- **Fallback on:** when the vendor refuses the credentials (a key or account problem), the call can be repeated once on Monid's key. That fallback is estimated from the price card and made only when the estimate is within the request's `maxCost` and the wallet, budget and run cap allow it; one that returns a result is charged as any run on Monid's key, which can be more than the estimate. In the API, `maxCost: 0` rules out a paid fallback, but `monid run` has no option to send a `maxCost`, so with the CLI a paid fallback is possible. Only a workspace admin can rule it out, by turning off "Fall back to Monid's key" for that provider in the Monid dashboard (https://app.monid.ai/tools/<provider>). **Fallback off:** a refusal ends the run with the vendor's answer, and Monid charges nothing.
+- **After the run**, read its Hints: they say whose key answered and, when the vendor refused the workspace's credentials, what to fix. With `-j`, `credentialSource` is `workspace` (the workspace's own credentials) or `platform` (a fallback on Monid's key).
+
 ### Tags
 
 Endpoints carry public **tags**; `monid tags` prints the live list and what each one means. Today:
@@ -672,7 +680,7 @@ Inline JSON also works in 5.1 if you escape every inner double quote as `\"` (`-
 5. **Prefer fire-and-poll for interactive use** — fire the run without `--wait`, then poll with `monid runs get` every 5-10 seconds. This keeps the conversation responsive. Use `--wait` only for async/background tasks where blocking 1-120 seconds is acceptable.
 6. **Always use `-o <file>`** to save results to a file once the run completes.
 7. **Start with conservative limits** — small `maxItems`/`maxResults` values (5-10) on first calls. The cost warning above explains why.
-8. **Report costs when relevant** — after a run completes, the result includes `cost.value`. Consider telling the user how much the run cost. Use `monid balance` to check remaining balance if the user cares about budget. Use your judgment — don't report costs if the user hasn't indicated cost-awareness.
+8. **Report costs when relevant** — after a run completes, the result includes `cost.value`. Consider telling the user how much the run cost. Use `monid balance` to check remaining balance if the user cares about budget. Use your judgment — don't report costs if the user hasn't indicated cost-awareness. On a `BYOK` endpoint, a call on the workspace's own credentials is billed by the vendor, not by Monid: say so instead of quoting the price card or calling it free. See [Your Own Credentials (BYOK)](#your-own-credentials-byok).
 9. **Run `monid <command> --help`** to check the latest flags and usage — the CLI is the source of truth for command signatures.
 10. **Check the Hints block** — when a command's output includes a `Hints` section, read it and act on it. It carries suggested next steps, endpoint relationships, and caveats from the server — prefer its suggestions over guessing your next command.
 11. **Use health to break ties, never to filter** — prefer the healthier of two endpoints that both fit (`healthy` and `stable` are both good; avoid `degraded`). Never skip an endpoint over an `unknown` status or a missing run time; both usually just mean low traffic. See [Endpoint Health](#endpoint-health).

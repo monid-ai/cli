@@ -14,6 +14,7 @@ import type {
   BalanceResponse,
   ControlSnapshot,
   DiscoverResponse,
+  DiscoverResult,
   EndpointInput,
   EndpointMetrics,
   InspectResponse,
@@ -87,7 +88,7 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
     rows.push([
       r.provider,
       r.endpoint,
-      formatPriceCompact(r.price),
+      discoverPriceCell(r),
       r.label && r.limits ? `${description}\n${r.limits}` : description,
       formatHealthCell(r.metrics),
     ]);
@@ -112,6 +113,28 @@ export function formatDiscoverResults(data: DiscoverResponse): void {
   renderTable(headers, rows, { columns: { 3: { maxWidth: DESCRIPTION_WIDTH } } });
 
   formatHints(withoutAlternativesHint(data.hints ?? data.usage));
+}
+
+/** The words of a BYOK Price cell in discover; the skill quotes them. */
+export const BYOK_PRICE_LABEL = 'BYOK: vendor bills';
+export const BYOK_FALLBACK_ON = 'fallback on';
+export const BYOK_FALLBACK_OFF = 'fallback off';
+/** The first line of `Pricing` in inspect on a BYOK endpoint. "Section": a
+ *  price card can have a `Notes:` of its own. */
+export const BYOK_INSPECT_MARK = 'BYOK, see the Notes section';
+
+/**
+ * The Price cell of a discover result. On a result with `byok` the run uses
+ * the workspace's own vendor credentials, so the price card is not what a
+ * call costs: Monid charges nothing and the vendor bills the workspace. The
+ * cell says so first, then the fallback setting; with fallback on, the price
+ * card is what a fallback on Monid's key is estimated from. The page hint
+ * `your own credentials`, printed under the table, says it in full.
+ */
+function discoverPriceCell(r: DiscoverResult): string {
+  const price = formatPriceCompact(r.price);
+  if (!r.byok) return price;
+  return `${BYOK_PRICE_LABEL}\n${r.byok.fallback ? `${BYOK_FALLBACK_ON}: ${price}` : BYOK_FALLBACK_OFF}`;
 }
 
 /** Width of discover's Description column (cells wrap at this width). */
@@ -209,6 +232,9 @@ export function formatInspectResult(data: InspectResponse): void {
 
   console.log();
   console.log(chalk.bold('Pricing'));
+  // Who bills a call, and what the price card is for, is the API's own text:
+  // the first entry of Notes, printed under this section.
+  if (data.byok) console.log(`  ${BYOK_INSPECT_MARK}`);
   formatInspectPricing(data.price);
 
   formatInspectOffer(data);
