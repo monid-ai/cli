@@ -109,3 +109,28 @@ describe('bootstrap stub and shipped skill agree on which one to keep', () => {
     expect(frontmatter(skill)).toContain('version: "0.0.0"');
   });
 });
+
+describe('SKILL.md run outcome', () => {
+  const section = (heading: string) => {
+    const start = skill.indexOf(`\n${heading}\n`);
+    expect(start).toBeGreaterThan(-1);
+    return skill.slice(start, skill.indexOf('\n---\n', start));
+  };
+
+  it('checks outcome first in Check the Result', () => {
+    expect(section('### Check the Result')).toContain('first that `outcome` is `SUCCEEDED`');
+  });
+
+  it('gives the rule to work outcome out when an older API does not send it', () => {
+    const statuses = section('## Run Statuses');
+    expect(statuses).toContain('`outcome` is missing there on an older API');
+    expect(statuses).toContain('`PENDING` when `status` is `READY`, `RUNNING` or `STOPPING`');
+    expect(statuses).toContain('there is no `providerResponse.error`, and `providerResponse.httpStatus` is below 400 or absent');
+    expect(statuses).toContain('or a `FAILED`, `TIMED_OUT`, `BLOCKED` or `STOPPED` run');
+  });
+
+  it('ties exit code 1 to a FAILED outcome, STOPPED included', () => {
+    const rule15 = skill.split('\n').find((l) => l.startsWith('15. **Exit code 1'));
+    expect(rule15).toContain("the run's `outcome` is `FAILED` (it ended `FAILED`, `TIMED_OUT`, `BLOCKED` or `STOPPED`");
+  });
+});

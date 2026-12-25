@@ -15,7 +15,7 @@ import {
 } from '../output/spinner.js';
 import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
-import { isTerminalRunStatus, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
+import { isTerminalRunStatus, runOutcome, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
 import { endpointOption, filePathOption } from '../utils/msys.js';
 
 /**
@@ -213,10 +213,10 @@ export const runCommand = new Command()
 
       const updateInfo = await config.getUpdateInfo();
 
-      // The provider answered with an error (4xx/5xx). The run is COMPLETED —
-      // provider errors are data, not failures — but it is not a success to
+      // The one verdict on the run: its status and the provider's answer
+      // combined. A COMPLETED run whose provider failed is not a success to
       // show a green check for, and scripts need a non-zero exit code.
-      const refused = (result.providerResponse?.httpStatus ?? 0) >= 400;
+      const failed = runOutcome(result) === 'FAILED';
 
       if (waitedSec !== undefined) {
         // --save records the run as the API last sent it, still running.
@@ -241,16 +241,14 @@ export const runCommand = new Command()
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
         console.log(JSON.stringify(out, null, 2));
       } else {
-        if (result.status === 'COMPLETED' && refused) {
-          failSpinner(
-            `Run completed with provider error ${result.providerResponse?.httpStatus}: ${result.runId}`,
-          );
+        if (result.status === 'COMPLETED' && failed) {
+          failSpinner(`Run completed with ${providerErrorText(result)}: ${result.runId}`);
         } else if (result.status === 'COMPLETED') {
           succeedSpinner(`Run completed: ${result.runId}`);
         } else if (result.status === 'BLOCKED') {
           failSpinner(`Run blocked: ${result.runId}`);
         } else if (result.status === 'STOPPED') {
-          succeedSpinner(`Run stopped: ${result.runId}`);
+          failSpinner(`Run stopped: ${result.runId}`);
         } else if (result.status === 'TIMED_OUT') {
           failSpinner(`Run timed out: ${result.runId}`);
         } else {
@@ -266,24 +264,18 @@ export const runCommand = new Command()
 
       if (!json && updateInfo) printUpdateNotice(updateInfo);
 
-      // A run the provider refused, that failed, timed out, or that a
-      // workspace control blocked (BLOCKED is terminal: nothing ran) is shown
-      // above but is still a failure to scripts — on the sync path AND after --wait, so
-      // `monid run … -w && next` behaves the same whichever path the endpoint
-      // takes. exitCode, not exit(), so a large --json body is not cut short.
-      // Decided from the RUN (provider status / run status), never from the
-      // HTTP status of the sync response: the only non-2xx run bodies the API
-      // sends are the provider-mirrored COMPLETED (caught by `refused`) and
-      // the 408 TIMED_OUT (caught by status), and the same statuses must exit
-      // 1 when they arrive through the 200 poll.
-      if (
-        refused ||
-        result.status === 'TIMED_OUT' ||
-        result.status === 'FAILED' ||
-        result.status === 'BLOCKED'
-      ) {
-        process.exitCode = 1;
-      }
+      // A finished run whose outcome is FAILED is shown above but is still a
+      // failure to scripts: the provider failed (an error body, or a 4xx/5xx),
+      // or the run failed, timed out, was stopped, or was blocked by a
+      // workspace control (nothing ran). The same on the sync path AND after
+      // --wait, so `monid run … -w && next` behaves the same whichever path
+      // the endpoint takes. A run still going (PENDING) returned above with
+      // exit 0. exitCode, not exit(), so a large --json body is not cut short.
+      // Decided from the RUN (its outcome), never from the HTTP status of the
+      // sync response: the only non-2xx run bodies the API sends are the
+      // provider-mirrored COMPLETED and the 408 TIMED_OUT, both FAILED, and
+      // the same runs must exit 1 when they arrive through the 200 poll.
+      if (failed) process.exitCode = 1;
     } catch (err) {
       stopSpinner();
       if (createdRun) {
@@ -304,6 +296,17 @@ export const runCommand = new Command()
       handleError(err, json, savedRun ? undefined : save);
     }
   });
+
+/**
+ * How a COMPLETED run's provider failed, for the summary line: "provider
+ * error 503", or "provider error (HTTP 200)" when the provider sent an error
+ * body under a status that does not itself say so.
+ */
+function providerErrorText(run: RunDetailResponse): string {
+  const httpStatus = run.providerResponse?.httpStatus;
+  if (httpStatus === undefined) return 'provider error';
+  return httpStatus >= 400 ? `provider error ${httpStatus}` : `provider error (HTTP ${httpStatus})`;
+}
 
 /**
  * A run call's quota, `elapsedMs` later: `reset` is seconds from now, so the
