@@ -1,4 +1,4 @@
-import { VERSION, UPDATE_CHECK_INTERVAL_MS } from './constants.js';
+import { VERSION, UPDATE_CHECK_INTERVAL_MS, UPDATE_NOTICE_INTERVAL_MS } from './constants.js';
 import { resolveConfigDir } from './paths.js';
 import { YamlStore } from './store.js';
 import { MonidError } from '../utils/error.js';
@@ -15,6 +15,8 @@ export class ConfigManager {
   private credentials: YamlStore<CredentialsSchema>;
   private _updateCheckPromise: Promise<void> | null = null;
   private _latestVersion: string | undefined;
+  /** The notice already decided for this process, so it is shown at most once per session. */
+  private _updateInfo: Promise<UpdateInfo | null> | null = null;
 
   constructor() {
     const configDir = resolveConfigDir();
@@ -144,7 +146,18 @@ export class ConfigManager {
 
   // --- Update check ---
 
-  async getUpdateInfo(): Promise<UpdateInfo | null> {
+  /**
+   * The update to tell the user about, or null. A pending notice is returned
+   * at most once per UPDATE_NOTICE_INTERVAL_MS for a given latest version
+   * (and once per process), so it does not trail every command's output. A
+   * newer release than the one last announced is shown right away.
+   */
+  getUpdateInfo(): Promise<UpdateInfo | null> {
+    this._updateInfo ??= this.resolveUpdateInfo();
+    return this._updateInfo;
+  }
+
+  private async resolveUpdateInfo(): Promise<UpdateInfo | null> {
     // If a background fetch is in progress, wait for it to finish
     if (this._updateCheckPromise) {
       await this._updateCheckPromise;
@@ -154,12 +167,24 @@ export class ConfigManager {
     const latestVersion =
       this._latestVersion ?? this.config.get('latest_version');
     if (!latestVersion) return null;
+    if (!isNewerVersion(VERSION, latestVersion)) return null;
 
-    if (isNewerVersion(VERSION, latestVersion)) {
-      return { currentVersion: VERSION, latestVersion };
-    }
+    const lastNotice = this.config.get('last_update_notice');
+    const lastNoticeAt = lastNotice ? new Date(lastNotice).getTime() : NaN;
+    const recentlyShown =
+      this.config.get('last_update_notice_version') === latestVersion &&
+      Number.isFinite(lastNoticeAt) &&
+      Date.now() - lastNoticeAt < UPDATE_NOTICE_INTERVAL_MS &&
+      lastNoticeAt <= Date.now();
+    if (recentlyShown) return null;
 
-    return null;
+    this.bestEffort(() =>
+      this.config.set({
+        last_update_notice: new Date().toISOString(),
+        last_update_notice_version: latestVersion,
+      }),
+    );
+    return { currentVersion: VERSION, latestVersion };
   }
 
   // --- Paths ---

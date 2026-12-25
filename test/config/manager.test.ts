@@ -118,3 +118,37 @@ describe('ConfigManager writes in sandboxes and on Windows', () => {
     expect(statSync(join(configDir, 'credentials.yaml')).mode & 0o077).toBe(0);
   });
 });
+
+describe('ConfigManager update notice', () => {
+  /** A config with a fresh check that found `latest`, plus any extra lines. */
+  const withLatest = (latest: string, extra = '') =>
+    writeFileSync(join(configDir, 'config.yaml'), `version: ${VERSION}\n${fresh()}latest_version: "${latest}"\n${extra}`);
+
+  it('shows the notice once, then not on the next commands of the day', async () => {
+    withLatest('999.0.0');
+    const first = new ConfigManager();
+    expect(await first.getUpdateInfo()).toEqual({ currentVersion: VERSION, latestVersion: '999.0.0' });
+    // Asked again in the same process: not repeated.
+    expect(await first.getUpdateInfo()).toEqual({ currentVersion: VERSION, latestVersion: '999.0.0' });
+
+    // The next command (a new process) does not print it again.
+    expect(await new ConfigManager().getUpdateInfo()).toBeNull();
+    expect(await new ConfigManager().getUpdateInfo()).toBeNull();
+  });
+
+  it('shows it again once a day has passed', async () => {
+    const yesterday = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    withLatest('999.0.0', `last_update_notice: "${yesterday}"\nlast_update_notice_version: "999.0.0"\n`);
+    expect(await new ConfigManager().getUpdateInfo()).not.toBeNull();
+  });
+
+  it('shows a newer release right away even if an older one was announced today', async () => {
+    withLatest('999.1.0', `last_update_notice: "${new Date().toISOString()}"\nlast_update_notice_version: "999.0.0"\n`);
+    expect((await new ConfigManager().getUpdateInfo())?.latestVersion).toBe('999.1.0');
+  });
+
+  it('shows nothing when already on the latest version', async () => {
+    withLatest(VERSION);
+    expect(await new ConfigManager().getUpdateInfo()).toBeNull();
+  });
+});
