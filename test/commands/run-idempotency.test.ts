@@ -58,13 +58,17 @@ function configHome(): string {
 }
 
 async function monidRun(...extra: string[]): Promise<{ code: number; out: string; err: string }> {
+  return monidRunAt(`http://localhost:${server.port}`, ...extra);
+}
+
+async function monidRunAt(baseUrl: string, ...extra: string[]): Promise<{ code: number; out: string; err: string }> {
   const proc = Bun.spawn(
     [process.execPath, ENTRY, 'run', '-p', 'contactout', '-e', '/v1/email/verify', '-i', '{"email":"a@example.com"}', ...extra],
     {
       env: {
         ...process.env,
         XDG_CONFIG_HOME: configHome(),
-        MONID_API_BASE_URL: `http://localhost:${server.port}`,
+        MONID_API_BASE_URL: baseUrl,
       },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -139,5 +143,27 @@ describe('monid run: Idempotency-Key and recovery from a gateway 504', () => {
     const doc = JSON.parse(out);
     expect(doc.error.code).toBe('INVALID_RESPONSE');
     expect(doc.error.idempotencyKey).toBe('job-10');
+  });
+});
+
+describe('monid run: a connection that never opened (MON-1547)', () => {
+  // A port nothing listens on: the connect is refused, so no request is sent.
+  const closed = Bun.serve({ port: 0, fetch: () => new Response('') });
+  const deadUrl = `http://127.0.0.1:${closed.port}`;
+  closed.stop(true);
+
+  it('says no run was created, in json and text', async () => {
+    const json = await monidRunAt(deadUrl, '-j', '--idempotency-key', 'job-11');
+    expect(json.code).toBe(1);
+    const doc = JSON.parse(json.out);
+    expect(doc.error.code).toBe('NETWORK_ERROR');
+    expect(doc.error.runCreated).toBe(false);
+    expect(doc.error.idempotencyKey).toBeUndefined();
+    expect(doc.error.message).toContain('no run was created');
+
+    const text = await monidRunAt(deadUrl, '--idempotency-key', 'job-12');
+    expect(text.code).toBe(1);
+    expect(text.err).toContain('no run was created');
+    expect(text.err).not.toContain('Idempotency key:');
   });
 });

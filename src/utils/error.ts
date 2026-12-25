@@ -38,6 +38,12 @@ export interface RunErrorContext {
    * starting — and charging — a second one.
    */
   idempotencyKey?: string;
+  /**
+   * False when the request never left this machine (the connection could not
+   * be established), so the server did nothing: for `monid run`, no run was
+   * created. Unset when that is not known.
+   */
+  requestSent?: boolean;
 }
 
 export class MonidError extends Error {
@@ -50,6 +56,7 @@ export class MonidError extends Error {
   rateLimit?: RateLimitDetails;
   hints?: Record<string, unknown>;
   idempotencyKey?: string;
+  requestSent?: boolean;
 
   constructor(
     code: string,
@@ -68,6 +75,7 @@ export class MonidError extends Error {
     this.rateLimit = context?.rateLimit;
     this.hints = context?.hints;
     this.idempotencyKey = context?.idempotencyKey;
+    this.requestSent = context?.requestSent;
   }
 }
 
@@ -168,6 +176,7 @@ export function friendlyMessage(err: MonidError): string {
 /** A `monid run` failure that leaves it unknown whether the run was created. */
 function runMayExist(err: unknown, code: string): boolean {
   const status = err instanceof MonidError ? err.statusCode : undefined;
+  if (err instanceof MonidError && err.requestSent === false) return false;
   return (
     code === 'NETWORK_ERROR' ||
     code === 'IDEMPOTENCY_KEY_IN_USE' ||
@@ -223,6 +232,11 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   // Only where it is the way back to a run whose fate is unknown.
   if (context.idempotencyKey && !context.runId && runMayExist(err, code)) {
     out.idempotencyKey = context.idempotencyKey;
+  }
+  // A `monid run` whose request never left: say outright that no run exists,
+  // so a script re-runs it instead of guessing (MON-1547).
+  if (context.idempotencyKey && !context.runId && context.requestSent === false) {
+    out.runCreated = false;
   }
 
   if (json) {

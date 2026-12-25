@@ -111,8 +111,11 @@ export class MonidAPI {
     opts?: { acceptRunBody?: boolean; idempotencyKey?: string },
   ): Promise<{ res: Response; raw: string }> {
     const attempts = retryable ? this.maxAttempts : 1;
+    // False once any attempt may have reached the server: a later attempt's
+    // connect failure does not undo an earlier attempt that was sent.
+    let neverSent = true;
     for (let attempt = 1; ; attempt++) {
-      const backoff = this.retryDelayMs * 2 ** (attempt - 1);
+      const backoff = jitter(this.retryDelayMs * 2 ** (attempt - 1));
       let res: Response | undefined;
       let raw = '';
       try {
@@ -123,13 +126,15 @@ export class MonidAPI {
         // headers: they decide below, as for any error answer. Retrying it
         // blindly would repeat a 400 or skip a long Retry-After.
         if (!res || res.ok) {
+          if (res || !isConnectFailure(cause)) neverSent = false;
           if (attempt < attempts) {
             await sleep(backoff);
             continue;
           }
-          throw networkError(method, path, cause, attempt, retryable, opts?.idempotencyKey);
+          throw networkError(method, path, cause, attempt, retryable, opts?.idempotencyKey, neverSent);
         }
       }
+      neverSent = false;
       if (attempt < attempts) {
         const retryIn = transientRetryDelay(res, raw, backoff, opts);
         if (retryIn !== undefined) {
@@ -437,11 +442,23 @@ function networkError(
   attempts: number,
   retried: boolean,
   idempotencyKey?: string,
+  neverSent: boolean = false,
 ): MonidError {
   const detail = describeCause(cause);
   const tried = attempts > 1 ? ` after ${attempts} attempts` : '';
   let hint: string;
-  if (method === 'POST' && path === '/v1/run' && idempotencyKey) {
+  if (neverSent && method === 'POST' && path === '/v1/run') {
+    // MON-1547: a connect timeout used to read "the run may or may not have
+    // been created", so a batch could not tell what to re-run.
+    hint =
+      'The connection to the API was never established, so the request was not sent: ' +
+      'no run was created and nothing was charged. It is safe to run the command again ' +
+      '(when starting many runs at once, start fewer at a time).';
+  } else if (neverSent) {
+    hint =
+      'The connection to the API was never established, so the request was not sent. ' +
+      'It is safe to try again.';
+  } else if (method === 'POST' && path === '/v1/run' && idempotencyKey) {
     hint =
       'No response was received, so the run may or may not have been created. ' +
       `Repeat the same command with --idempotency-key '${idempotencyKey}' to get that run ` +
@@ -463,7 +480,10 @@ function networkError(
     'NETWORK_ERROR',
     `Network request failed${tried} (${method} ${path}): ${detail}. ${hint}${env ? ` ${env}` : ''}`,
     undefined,
-    idempotencyKey ? { idempotencyKey } : undefined,
+    {
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(neverSent ? { requestSent: false } : {}),
+    },
   );
   (err as Error & { cause?: unknown }).cause = cause;
   return err;
@@ -521,6 +541,62 @@ export function networkEnvHint(
     );
   }
   return '';
+}
+
+/**
+ * Codes that mean the connection (DNS, TCP or TLS) was never set up, so no
+ * byte of the request reached the server. `ETIMEDOUT` and the rest only
+ * count from `connect`/`getaddrinfo`: on an open socket they can come after
+ * the request was sent.
+ */
+const CONNECT_FAILURE_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'CERT_HAS_EXPIRED',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+/**
+ * True when `fetch` failed before the request was sent: the connection was
+ * never established. Looks through `cause` and an AggregateError's `errors`
+ * (Node's happy eyeballs reports one failure per address); every leaf must
+ * be a connect failure.
+ */
+export function isConnectFailure(cause: unknown): boolean {
+  const leaves: Error[] = [];
+  const queue: unknown[] = [cause];
+  const seen = new Set<unknown>();
+  while (queue.length > 0 && seen.size < 16) {
+    const e = queue.shift();
+    if (!(e instanceof Error) || seen.has(e)) continue;
+    seen.add(e);
+    const inner = (e as Error & { cause?: unknown }).cause;
+    if (e instanceof AggregateError && e.errors.length > 0) {
+      queue.push(...e.errors);
+    } else if (inner instanceof Error) {
+      queue.push(inner);
+    } else {
+      leaves.push(e);
+    }
+  }
+  return (
+    leaves.length > 0 &&
+    leaves.every((e) => {
+      const { code, syscall } = e as Error & { code?: string; syscall?: string };
+      return (
+        (code !== undefined && CONNECT_FAILURE_CODES.has(code)) ||
+        (code !== undefined && (syscall === 'connect' || syscall === 'getaddrinfo'))
+      );
+    })
+  );
 }
 
 /** `fetch failed` hides the real reason in `cause` (e.g. ECONNRESET). */
@@ -612,6 +688,12 @@ function describeBody(res: Response, raw: string): string {
 
 /** A run (`runId` + `status`), as opposed to a `{ code, message }` error. */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * A backoff between half and all of `ms`, so CLI processes started together
+ * (a batch of parallel runs) do not all retry in the same instant.
+ */
+const jitter = (ms: number) => ms / 2 + Math.random() * (ms / 2);
 
 /** Statuses a gateway or the edge answers for a blip, not the API's verdict. */
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);

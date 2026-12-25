@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'bun:test';
-import { MonidAPI, retryAfterSeconds } from '../../src/api/client.js';
+import { MonidAPI, isConnectFailure, retryAfterSeconds } from '../../src/api/client.js';
 import { MonidError } from '../../src/utils/error.js';
 import { VERSION } from '../../src/config/constants.js';
 
@@ -682,5 +682,71 @@ describe('MonidAPI run with an Idempotency-Key (MON-1090)', () => {
       .then(() => null, (e: unknown) => e);
     expect((err as MonidError).code).toBe('INVALID_RESPONSE');
     expect((err as MonidError).idempotencyKey).toBe('k-bad');
+  });
+});
+
+describe('a run whose connection was never established (MON-1547)', () => {
+  const fast = { apiKey: 'test-key', baseUrl: 'https://api.example.test', retryDelayMs: 0 };
+  /** What Node's fetch throws when the TCP/TLS connect times out (undici, 10 s). */
+  const connectTimeout = () =>
+    new TypeError('fetch failed', {
+      cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    });
+  const socketDrop = () =>
+    new TypeError('fetch failed', {
+      cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+    });
+
+  it('says no run was created when every attempt failed to connect', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      throw connectTimeout();
+    }) as typeof fetch;
+
+    const err = (await new MonidAPI(fast)
+      .run('p', '/e', { q: 'x' }, undefined, undefined, { idempotencyKey: 'k1' })
+      .then(() => null, (e: unknown) => e)) as MonidError;
+    expect(calls).toBe(3);
+    expect(err.code).toBe('NETWORK_ERROR');
+    expect(err.requestSent).toBe(false);
+    expect(err.message).toContain('UND_ERR_CONNECT_TIMEOUT');
+    expect(err.message).toContain('no run was created');
+    expect(err.message).not.toContain('may or may not');
+  });
+
+  it('still says the run may exist when an earlier attempt was sent', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      throw calls === 1 ? socketDrop() : connectTimeout();
+    }) as typeof fetch;
+
+    const err = (await new MonidAPI(fast)
+      .run('p', '/e', { q: 'x' }, undefined, undefined, { idempotencyKey: 'k2' })
+      .then(() => null, (e: unknown) => e)) as MonidError;
+    expect(err.requestSent).toBeUndefined();
+    expect(err.message).toContain('may or may not have been created');
+    expect(err.message).toContain("--idempotency-key 'k2'");
+  });
+
+  it('classifies connect-phase causes', () => {
+    const wrap = (cause: unknown) => new TypeError('fetch failed', { cause });
+    const coded = (code: string, syscall?: string) =>
+      Object.assign(new Error(code), { code, ...(syscall ? { syscall } : {}) });
+    expect(isConnectFailure(wrap(coded('UND_ERR_CONNECT_TIMEOUT')))).toBe(true);
+    expect(isConnectFailure(wrap(coded('ECONNREFUSED', 'connect')))).toBe(true);
+    expect(isConnectFailure(wrap(coded('ETIMEDOUT', 'connect')))).toBe(true);
+    // Happy eyeballs: one failure per address, all at connect.
+    const agg = Object.assign(
+      new AggregateError([coded('ENETUNREACH', 'connect'), coded('ETIMEDOUT', 'connect')]),
+      { code: 'ETIMEDOUT' },
+    );
+    expect(isConnectFailure(wrap(agg))).toBe(true);
+    // Could have happened after the request was written.
+    expect(isConnectFailure(wrap(coded('ECONNRESET', 'read')))).toBe(false);
+    expect(isConnectFailure(wrap(coded('ETIMEDOUT')))).toBe(false);
+    expect(isConnectFailure(wrap(coded('UND_ERR_SOCKET')))).toBe(false);
+    expect(isConnectFailure(new TypeError('fetch failed'))).toBe(false);
   });
 });
