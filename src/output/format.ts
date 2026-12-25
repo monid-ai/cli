@@ -7,7 +7,8 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import chalk from 'chalk';
 import { WEB_BASE_URL } from '../config/constants.js';
 import { renderTable } from './table.js';
-import { statusBadge, healthBadge, price as formatPrice } from './colors.js';
+import { statusBadge, outcomeBadge, healthBadge, price as formatPrice } from './colors.js';
+import { runOutcome } from '../api/types.js';
 import type {
   Alternative,
   BalanceResponse,
@@ -938,6 +939,7 @@ export function formatRunDetail(data: RunDetailResponse, opts: RunDetailOptions 
   console.log(`  Provider: ${data.providerName || data.provider}`);
   console.log(`  Endpoint: ${data.endpoint}`);
   console.log(`  Status:   ${statusBadge(data.status)}`);
+  console.log(`  Outcome:  ${outcomeBadge(runOutcome(data))}`);
 
   // The API serializes EVERY terminal run's providerResponse, and a run that
   // never got a provider answer (TIMED_OUT, FAILED, BLOCKED) arrives as `{}`,
@@ -1014,12 +1016,13 @@ export function formatRunsList(data: RunsListResponse): void {
     return;
   }
 
-  const headers = ['Run ID', 'Provider', 'Endpoint', 'Status', 'Response', 'Cost', 'Created'];
+  const headers = ['Run ID', 'Provider', 'Endpoint', 'Status', 'Outcome', 'Response', 'Cost', 'Created'];
   const rows = data.items.map((r) => [
     chalk.bold(r.runId),
     r.providerName || r.provider,
     r.endpoint,
     statusBadge(r.status),
+    outcomeBadge(runOutcome(r)),
     formatHttpStatus(r.providerResponse?.httpStatus),
     r.cost ? `$${r.cost.value.toFixed(4)}` : '-',
     formatDate(r.createdAt),

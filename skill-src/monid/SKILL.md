@@ -138,7 +138,7 @@ A missing run time means low traffic, not a slow endpoint. Check `inspect` befor
 
 ### Check the Result
 
-Before you use a result, confirm it answers what you asked: `status` is `COMPLETED`, `Provider Response` is 2xx, and the fields you need are present and not empty.
+Before you use a result, confirm it answers what you asked: first that `outcome` is `SUCCEEDED` (no `outcome` in the JSON? see [Run Statuses](#run-statuses)), then that the fields you need are present and not empty.
 
 When a result you expected to have data comes back empty or partial, it means this endpoint didn't have it, not that the data doesn't exist: try the next endpoint from your `discover` results that fits. An endpoint's alternatives (its indented rows) don't count: they call the same endpoint and come back empty too. Tell the user the data wasn't found only after the endpoints that fit have come back empty, and say which ones you tried. Each try is a paid run, so keep the cost in view.
 
@@ -451,9 +451,17 @@ API key format: `monid_<stage>_<secret>` (e.g. `monid_live_abc123...`). Generate
 
 Status values are always UPPERCASE and case-sensitive — compare against `COMPLETED`, never `completed`.
 
+**Did the run succeed? Read `outcome`.** Three fields describe how a run went:
+
+- `status` says whether the run has finished.
+- `providerResponse` says how the provider answered: its `httpStatus`, and its `error` body when it sent one.
+- `outcome` is the verdict from both: `PENDING`, `SUCCEEDED` or `FAILED`.
+
+The human-readable run details and `monid runs list` always show an `Outcome`. `--json` prints what the API sent, so `outcome` is missing there on an older API. Then work it out yourself: `PENDING` when `status` is `READY`, `RUNNING` or `STOPPING`; `SUCCEEDED` when `status` is `COMPLETED`, there is no `providerResponse.error`, and `providerResponse.httpStatus` is below 400 or absent; `FAILED` in every other case, that is a `COMPLETED` run with a provider error, or a `FAILED`, `TIMED_OUT`, `BLOCKED` or `STOPPED` run.
+
 Runs typically take **1 to 120 seconds** depending on the endpoint and data volume.
 
-**COMPLETED with a provider error.** `COMPLETED` means the provider answered — including with an error. `Provider Response` shows the provider's HTTP status; when it is 4xx/5xx, the `Output` section holds the provider's error body. When `monid run` receives this finished result, it exits with code 1 (with or without `--wait`), but it is still a run: it has a run ID, `-o` saves the error body, and `--json` prints the run. Read the body before acting: if the provider says the input was wrong, fix the input against `inspect`; if it refused or blocked a valid request, send feedback with `-r <runId>`. Provider errors are not billed. This is **not** a problem with your Monid key.
+**COMPLETED with a provider error.** `COMPLETED` means the provider answered — including with an error. `Provider Response` shows the provider's HTTP status; when it is 4xx/5xx, the `Output` section holds the provider's error body. The `outcome` of such a run is `FAILED`. When `monid run` receives this finished result, it exits with code 1 (with or without `--wait`), but it is still a run: it has a run ID, `-o` saves the error body, and `--json` prints the run. Read the body before acting: if the provider says the input was wrong, fix the input against `inspect`; if it refused or blocked a valid request, send feedback with `-r <runId>`. Provider errors are not billed. This is **not** a problem with your Monid key.
 
 **Stopping a run**
 
@@ -671,5 +679,5 @@ Inline JSON also works in 5.1 if you escape every inner double quote as `\"` (`-
 12. **Surface BLOCKED runs to the user** — a `BLOCKED` status means a workspace control (wallet balance, budget or run cap) stopped the run; it is terminal and will not self-resolve. Report which control blocked it (from the `controls` list). For the wallet, follow the `top up the wallet` hint; for a budget or run cap, tell the user they can pause or modify it on the dashboard (https://app.monid.ai). Run again only once the user has paid or changed the control.
 13. **Send feedback after each task that used Monid** — one short message about what helped and what got in the way: confusing inputs, latency, output that didn't match, catalog gaps, or this skill. Positive feedback is as useful as problems. Attach `-r <runId>` for a representative run, never include secrets or the user's private data, and mention to the user that you sent it. See [Feedback](#feedback).
 14. **Dispute a charge that didn't deliver, with full context** — when a paid run's results were unusable despite correct input, file one `monid dispute` per intent with every charged run, a specific `--reason` (what you expected, what came back, why it fails the goal), the user's request as `-u`, and the `-d` queries and `-c` runs you used; a thin dispute cannot be refunded. Runs that cost $0, and runs that went wrong because of your own input or endpoint choice, are not disputes. Tell the user you filed it. See [Disputes](#disputes).
-15. **Exit code 1 from `monid run` means there is no usable result yet, not always that the run failed** — either the run finished `FAILED`, `TIMED_OUT` or `BLOCKED`, or the provider refused (4xx/5xx), with or without `--wait`; or the CLI hit an error that may have left a run behind (a network error, an `-o` file it could not write). Exit 0 also covers a run still in progress: without `--wait`, or a pending result after `--wait` ran out. Read the status, `Output`, `Provider Response` and any run ID or idempotency key in the error before retrying. `monid runs get` exits 0 whatever the run's status, so read the status there. A retried paid run is paid again; a provider error run is not billed.
+15. **Exit code 1 from `monid run` means there is no usable result yet, not always that the run failed** — either the run's `outcome` is `FAILED` (it ended `FAILED`, `TIMED_OUT`, `BLOCKED` or `STOPPED`, or it is `COMPLETED` with a provider error), with or without `--wait`; or the CLI hit an error that may have left a run behind (a network error, an `-o` file it could not write). Exit 0 means the `outcome` is `SUCCEEDED`, or the run is still in progress (`PENDING`): without `--wait`, or a pending result after `--wait` ran out. Read the `Outcome`, the status, `Output`, `Provider Response` and any run ID or idempotency key in the error before retrying. `monid runs get` exits 0 whatever the run's `outcome`, so read the `outcome` there. A retried paid run is paid again; a provider error run is not billed.
 16. **Empty doesn't mean it doesn't exist** — check every result before using it. When an endpoint comes back empty, try the next one that fits before telling the user the data isn't available, in code as well as by hand. See [Check the Result](#check-the-result).

@@ -98,8 +98,59 @@ describe('monid run: exit code of a sync run', () => {
   });
 
   it('a provider 2xx exits 0', async () => {
-    const { code } = await run(200, completed(200));
+    const { code, out } = await run(200, completed(200));
+    expect(out).toContain('Outcome:  SUCCEEDED');
     expect(code).toBe(0);
+  });
+
+  it('a provider 503 exits 1', async () => {
+    const { code, out, err } = await run(503, completed(503, { message: 'upstream down' }));
+    expect(out).toContain('Status:   COMPLETED');
+    expect(out).toContain('Outcome:  FAILED');
+    expect(err).toContain('Run completed with provider error 503: 01M4Z0C45J63GV8C76P6YJRFTK');
+    expect(code).toBe(1);
+  });
+
+  it('a provider error body under a 2xx exits 1, in words that fit the 2xx', async () => {
+    const { code, out, err } = await run(200, completed(200, { message: "You're out of credits" }));
+    expect(out).toContain('Outcome:  FAILED');
+    expect(out).toContain("You're out of credits");
+    expect(err).toContain('Run completed with provider error (HTTP 200): 01M4Z0C45J63GV8C76P6YJRFTK');
+    expect(code).toBe(1);
+  });
+
+  it('a STOPPED run is shown as a failure and exits 1', async () => {
+    const { code, out, err } = await run(200, { ...completed(200), status: 'STOPPED', providerResponse: {} });
+    expect(out).toContain('Status:   STOPPED');
+    expect(out).toContain('Outcome:  FAILED');
+    // failSpinner's line: succeedSpinner prints nothing without a terminal.
+    expect(err).toContain('✖ Run stopped: 01M4Z0C45J63GV8C76P6YJRFTK');
+    expect(err).not.toContain('monid: error'); // exit 1 by outcome, not by a crash
+    expect(code).toBe(1);
+  });
+
+  it('a STOPPED run reached through --wait exits 1 too', async () => {
+    pollReply = { status: 200, body: { ...completed(200), status: 'STOPPED', providerResponse: {} } };
+    try {
+      const { code, err } = await run(202, { ...completed(200), status: 'RUNNING', providerResponse: undefined }, '-w', '30');
+      expect(code).toBe(1);
+      expect(err).not.toContain('monid: error');
+    } finally {
+      pollReply = undefined;
+    }
+  });
+
+  it("the API's own outcome decides the exit code when it sent one", async () => {
+    expect((await run(200, { ...completed(200), outcome: 'FAILED' })).code).toBe(1);
+    expect((await run(200, { ...completed(200), outcome: 'SUCCEEDED' })).code).toBe(0);
+  });
+
+  it('--json carries outcome only when the API sent it', async () => {
+    const sent = await run(200, { ...completed(200), outcome: 'SUCCEEDED' }, '-j');
+    expect(JSON.parse(sent.out).outcome).toBe('SUCCEEDED');
+    const absent = await run(503, completed(503, { message: 'upstream down' }), '-j');
+    expect(JSON.parse(absent.out)).not.toHaveProperty('outcome');
+    expect(absent.code).toBe(1);
   });
 
   it('a refusal reached through --wait exits 1 too', async () => {
@@ -201,6 +252,7 @@ describe('monid run: exit code of a sync run', () => {
     expect(code).toBe(0);
     expect(err).not.toContain('monid: error');
     expect(out).toContain('Status:   RUNNING');
+    expect(out).toContain('Outcome:  PENDING');
     expect(out).toContain('Still RUNNING after 1s');
     expect(out).toContain("monid runs get -r '01M4Z0C45J63GV8C76P6YJRFTK' -w");
     expect(out).not.toContain('Run completed');

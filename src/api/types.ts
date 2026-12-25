@@ -218,6 +218,35 @@ export function isTerminalRunStatus(status: RunStatus): boolean {
   return TERMINAL_RUN_STATUSES.has(status);
 }
 
+/**
+ * Whether a run succeeded: its `status` (did it finish?) and the provider's
+ * answer (did the provider succeed?) combined into one verdict.
+ */
+export type RunOutcome = 'PENDING' | 'SUCCEEDED' | 'FAILED';
+
+/**
+ * The run's outcome: the API's own `outcome` when it sent one, else the same
+ * rule computed here, for an API that predates the field.
+ *
+ * - PENDING: the run has not finished (READY, RUNNING, STOPPING).
+ * - SUCCEEDED: COMPLETED, with no provider error body and no HTTP status of
+ *   400 or above.
+ * - FAILED: everything else, that is a COMPLETED run whose provider failed,
+ *   and every FAILED, TIMED_OUT, BLOCKED or STOPPED run.
+ */
+export function runOutcome(run: {
+  status: RunStatus;
+  outcome?: RunOutcome;
+  providerResponse?: { httpStatus?: number; error?: unknown };
+}): RunOutcome {
+  if (run.outcome) return run.outcome;
+  if (!isTerminalRunStatus(run.status)) return 'PENDING';
+  if (run.status !== 'COMPLETED') return 'FAILED';
+  const providerFailed =
+    Boolean(run.providerResponse?.error) || (run.providerResponse?.httpStatus ?? 0) >= 400;
+  return providerFailed ? 'FAILED' : 'SUCCEEDED';
+}
+
 // --- Control Snapshots ---
 //
 // The API serializes every control amount as a plain USD number (dollars)
@@ -394,6 +423,8 @@ export interface RunResponse {
   provider: string;
   endpoint: string;
   status: RunStatus;
+  /** Absent on an older API: read it through `runOutcome()`. */
+  outcome?: RunOutcome;
   price: Price;
   cost?: Cost | null;
   createdAt: string;
@@ -420,6 +451,8 @@ export interface RunDetailResponse {
   providerName?: string;
   endpoint: string;
   status: RunStatus;
+  /** Absent on an older API: read it through `runOutcome()`. */
+  outcome?: RunOutcome;
   input?: EndpointInput;
   /** The provider's body; `null` when there is none (see `RunResponse.output`). */
   output?: Record<string, unknown> | null;
@@ -458,6 +491,8 @@ export interface RunListItem {
   providerName?: string;
   endpoint: string;
   status: RunStatus;
+  /** Absent on an older API: read it through `runOutcome()`. */
+  outcome?: RunOutcome;
   error?: RunError | string;
   providerResponse?: ProviderResponse;
   price: Price;
