@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { Command, ValidationError } from '@cliffy/command';
-import { MonidAPI } from '../api/client.js';
+import { MonidAPI, runInput } from '../api/client.js';
 import { ConfigManager } from '../config/manager.js';
 import { handleError, misplacedInputHint, MonidError, withRunContext } from '../utils/error.js';
 import { parseJsonArg, readJsonInputFile } from '../utils/input-file.js';
@@ -57,7 +57,7 @@ export const runCommand = new Command()
   .option('--path-file <pathFile:string>', 'Read path parameters from a JSON file.', { value: filePathOption })
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
-  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
+  .option('--save <file:string>', 'Write the whole run (input, status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option(
     '--idempotency-key <key:string>',
     'Idempotency key for this run (default: a new one per call). Repeat a call with the same key and input to get the same run instead of a new, separately charged one.',
@@ -105,6 +105,8 @@ export const runCommand = new Command()
         : pathFile ? readJsonInputFile(pathFile) : undefined;
 
       const api = new MonidAPI({ apiKey: active.credential.key });
+      // Kept in the --save file, so the saved run says what was asked.
+      const sentInput = runInput(bodyData, queryParams, pathParams);
 
       if (!json) {
         startSpinner(`Starting run: ${provider}/${endpoint}...`);
@@ -130,7 +132,7 @@ export const runCommand = new Command()
         // Default: fire and return the run ID (only if not already complete)
         const updateInfo = await config.getUpdateInfo();
         if (json) {
-          const doc = save ? saveRun(runRes, save, true) : runRes;
+          const doc = save ? saveRun(runRes, save, true, sentInput) : runRes;
           const saved = quotaNow(output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc);
           const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
           console.log(JSON.stringify(out, null, 2));
@@ -151,7 +153,7 @@ export const runCommand = new Command()
           formatHints(runRes.hints ?? runRes.usage);
           if (updateInfo) printUpdateNotice(updateInfo);
         }
-        if (save && !json) saveRun(runRes, save);
+        if (save && !json) saveRun(runRes, save, false, sentInput);
         savedRun = true;
         if (output && !json) {
           await writeRunOutput(runRes, output, false, save ? [save] : []);
@@ -220,7 +222,7 @@ export const runCommand = new Command()
 
       if (waitedSec !== undefined) {
         // --save records the run as the API last sent it, still running.
-        const doc = save ? saveRun(result, save, json) : result;
+        const doc = save ? saveRun(result, save, json, sentInput) : result;
         savedRun = true;
         if (json) {
           const pending = pendingRunEnvelope(doc, waitedSec, output);
@@ -235,7 +237,7 @@ export const runCommand = new Command()
       }
 
       if (json) {
-        const doc = save ? saveRun(result, save, true) : result;
+        const doc = save ? saveRun(result, save, true, sentInput) : result;
         const written = output ? await writeRunOutputJson(doc, output, save ? [save] : []) : doc;
         const saved = quotaFromRunCall ? quotaNow(written) : written;
         const out = updateInfo ? applyUpdateNote(saved, updateInfo) : saved;
@@ -258,7 +260,7 @@ export const runCommand = new Command()
       }
 
       // Write the --save and -o files if requested (JSON mode wrote them above)
-      if (save && !json) saveRun(result, save);
+      if (save && !json) saveRun(result, save, false, sentInput);
       savedRun = true;
       if (output && !json) await writeRunOutput(result, output, false, save ? [save] : []);
 

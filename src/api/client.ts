@@ -57,6 +57,22 @@ export class MonidPublicAPI {
   }
 }
 
+/**
+ * The `input` of a `POST /v1/run` request: only the slots that carry a value,
+ * `{}` when none does.
+ */
+export function runInput(
+  body?: Record<string, unknown>,
+  queryParams?: Record<string, unknown>,
+  pathParams?: Record<string, unknown>,
+): Record<string, unknown> {
+  const input: Record<string, unknown> = {};
+  if (body && Object.keys(body).length > 0) input.body = body;
+  if (queryParams && Object.keys(queryParams).length > 0) input.queryParams = queryParams;
+  if (pathParams && Object.keys(pathParams).length > 0) input.pathParams = pathParams;
+  return input;
+}
+
 /** Total attempts (first try included) for a safely repeatable request. */
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 250;
@@ -268,11 +284,7 @@ export class MonidAPI {
     pathParams?: Record<string, unknown>,
     opts?: { idempotencyKey?: string },
   ): Promise<RunResponse> {
-    let input: Record<string, unknown> = {};
-    if (body && Object.keys(body).length > 0) input.body = body;
-    if (queryParams && Object.keys(queryParams).length > 0) input.queryParams = queryParams;
-    if (pathParams && Object.keys(pathParams).length > 0) input.pathParams = pathParams;
-
+    const input = runInput(body, queryParams, pathParams);
     const reqBody: Record<string, unknown> = { provider, endpoint };
     if (Object.keys(input).length > 0) reqBody.input = input;
 

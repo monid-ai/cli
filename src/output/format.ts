@@ -870,8 +870,26 @@ export type SavedRunJson<T extends Pick<RunDetailResponse, 'providerResponse' | 
   };
 
 /**
+ * `doc` with the `input` the CLI sent for it, so a saved run can be traced
+ * back to its query: `POST /v1/run` answers without the run's input (only
+ * `GET /v1/runs/:id` returns it). Placed after `endpoint`, where the run
+ * detail has it. An `input` the API sent wins; an empty one is not added.
+ */
+function withSentInput<T extends object>(doc: T, sentInput?: Record<string, unknown>): T {
+  if (!sentInput || Object.keys(sentInput).length === 0 || 'input' in doc || 'error' in doc) return doc;
+  if (!('endpoint' in doc)) return { ...doc, input: sentInput };
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(doc)) {
+    out[key] = value;
+    if (key === 'endpoint') out.input = sentInput;
+  }
+  return out as T;
+}
+
+/**
  * `--save`: write `doc` to `path` as given: the run document the API sent,
- * or the `{ error }` --json prints for a failed call. Written to a `.part`
+ * or the `{ error }` --json prints for a failed call; `sentInput` (the
+ * `monid run` request's input) is added to a run that lacks one. Written to a `.part`
  * file and renamed, like the overflow download, so a script never reads half
  * a file. A failed write exits 1; in JSON mode it comes back as `saveError`
  * (like `outputError`), else it prints one warning line.
@@ -880,10 +898,11 @@ export function saveRun<T extends object>(
   doc: T,
   path: string,
   json?: boolean,
+  sentInput?: Record<string, unknown>,
 ): T | (T & { saveError: { path: string; message: string } }) {
   const part = uniquePartPath(path);
   try {
-    writeFileSync(part, JSON.stringify(doc, null, 2), { mode: 0o600 });
+    writeFileSync(part, JSON.stringify(withSentInput(doc, sentInput), null, 2), { mode: 0o600 });
     renameSync(part, path);
     return doc;
   } catch (err) {

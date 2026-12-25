@@ -23,7 +23,7 @@ export const runsGetCommand = new Command()
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
   .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
-  .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
+  .option('--save <file:string>', 'Write the whole run (input, status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option('-j, --json', 'Output as JSON.')
   .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
     let runId: string | undefined;
