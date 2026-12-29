@@ -15,22 +15,26 @@ import { pollUntilDone, PollTimeoutError } from '../../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse } from '../../api/types.js';
 import { resolveRunId } from './run-id.js';
 import { filePathOption } from '../../utils/msys.js';
+import { DEFAULT_WAIT_SEC, splitWaitAndRunId, WAIT_DESCRIPTION, waitSecondsOrRunIdType } from '../../utils/wait.js';
 
 export const runsGetCommand = new Command()
   .name('get')
   .description('Get the status and result of a run.')
   .arguments('[runId:string]')
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
-  .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
+  .type('number', waitSecondsOrRunIdType, { override: true })
+  .option('-w, --wait [timeout:number]', WAIT_DESCRIPTION)
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option('-j, --json', 'Output as JSON.')
-  .action(async ({ runId: runIdOption, wait, json, output, save }, runIdArg) => {
+  .action(async ({ runId: runIdOption, wait: waitArg, json, output, save }, runIdPositional) => {
     let runId: string | undefined;
     // Set once --save holds the run: a later failure (in human mode, -o's
     // own write throws) must not replace it with the error.
     let savedRun = false;
     try {
+      // `runs get -w <runId>`: -w took the run ID; give it back.
+      const { wait, positional: runIdArg } = splitWaitAndRunId(waitArg, runIdPositional, runIdOption);
       const id = resolveRunId(runIdArg, runIdOption);
       runId = id;
       const config = new ConfigManager();
@@ -55,7 +59,7 @@ export const runsGetCommand = new Command()
       if (wait !== undefined) {
         // Poll until done
         const timeoutMs =
-          typeof wait === 'number' ? wait * 1000 : 300_000;
+          typeof wait === 'number' ? wait * 1000 : DEFAULT_WAIT_SEC * 1000;
 
         if (!json) {
           updateSpinner(`Waiting for run ${runId}...`);

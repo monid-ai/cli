@@ -17,6 +17,7 @@ import { statusBadge } from '../output/colors.js';
 import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
 import { isTerminalRunStatus, runOutcome, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
 import { endpointOption, filePathOption } from '../utils/msys.js';
+import { DEFAULT_WAIT_SEC, WAIT_DESCRIPTION, waitSecondsType } from '../utils/wait.js';
 
 /**
  * When a shell strips the double quotes from inline JSON (Windows PowerShell
@@ -55,7 +56,8 @@ export const runCommand = new Command()
   .option('--query-file <queryFile:string>', 'Read query parameters from a JSON file.', { value: filePathOption })
   .option('--path <path:string>', 'Path parameters JSON string.', { conflicts: ['path-file'] })
   .option('--path-file <pathFile:string>', 'Read path parameters from a JSON file.', { value: filePathOption })
-  .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
+  .type('number', waitSecondsType, { override: true })
+  .option('-w, --wait [timeout:number]', WAIT_DESCRIPTION)
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option(
@@ -181,7 +183,7 @@ export const runCommand = new Command()
         }
 
         const timeoutMs =
-          typeof wait === 'number' ? wait * 1000 : 300_000;
+          typeof wait === 'number' ? wait * 1000 : DEFAULT_WAIT_SEC * 1000;
 
         const pollStartedAt = Date.now();
         try {
