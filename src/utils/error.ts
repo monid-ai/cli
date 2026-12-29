@@ -156,6 +156,8 @@ export function friendlyMessage(err: MonidError): string {
     case 429:
       return rateLimitedMessage(err);
     default:
+      // The server's text already says what happened and when to retry.
+      if (err.code === 'ENDPOINT_UNAVAILABLE') return serverMsg;
       if (err.statusCode && err.statusCode >= 500) {
         return serverMsg
           ? `Something went wrong. Please try again later. (${serverMsg})`
@@ -167,6 +169,8 @@ export function friendlyMessage(err: MonidError): string {
 
 /** A `monid run` failure that leaves it unknown whether the run was created. */
 function runMayExist(err: unknown, code: string): boolean {
+  // A 503, but the API refused the run before creating it (MON-1099).
+  if (code === 'ENDPOINT_UNAVAILABLE') return false;
   const status = err instanceof MonidError ? err.statusCode : undefined;
   return (
     code === 'NETWORK_ERROR' ||
@@ -210,7 +214,8 @@ export function handleError(err: unknown, json: boolean = false, savePath?: stri
   // Pacing details are for scripts: they must not have to parse the message
   // to learn how long to wait or which limit fired. `retryAfterSeconds` is
   // flat because it is the one value a script acts on (a 429, or a 503 while
-  // a workspace is provisioning); the rest of a 429 sits in `rateLimit`.
+  // a workspace is provisioning or an endpoint is being updated); the rest of
+  // a 429 sits in `rateLimit`.
   if (context.retryAfterSec !== undefined) out.retryAfterSeconds = context.retryAfterSec;
   if (code === 'RATE_LIMITED') {
     const rateLimit = {

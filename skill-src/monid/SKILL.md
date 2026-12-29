@@ -632,6 +632,8 @@ monid dispute -r 01HXYZ... -r 01HXZA... \
 
 **HTTP 502/503/504 on `monid run` with no run ID** (`Something went wrong…` followed by `Idempotency key: …`) — the gateway gave up waiting for a slow synchronous run or a busy API. The CLI already retried with the same key. The run may still have been created and may finish. Repeat the same command with `--idempotency-key '<key>'` (same input) to get it without paying twice. For many parallel runs, give each call its own key, for example `--idempotency-key job-42`, so you can safely repeat any call that fails.
 
+**"Endpoint … is being updated, so the run was not started"** (HTTP 503; with `--json`, `error.code` is `ENDPOINT_UNAVAILABLE` and `error.retryAfterSeconds` is the wait) — only this endpoint is briefly unavailable. No run was created and nothing was charged. Wait about a minute, then run the same command again.
+
 **`--wait` ran out of time** (`pending: true` with `--json`; human output says `Still RUNNING after Ns`) — not an error: the run is still going and the exit code is 0. Continue with the printed `monid runs get -r <runId> -w` (add `-o <file>` to save). Do not re-run the command.
 
 **"Endpoint not found" on Windows Git Bash** — Git Bash rewrites paths like `-e /web/scrape/markdown` into `C:/Program Files/Git/web/scrape/markdown`. `monid` undoes this when it can tell where Git is installed; otherwise it stops with "looks like a path Git Bash rewrote". Prefix the command so the variable reaches the `monid` process: `MSYS_NO_PATHCONV=1 monid run -p … -e /web/scrape/markdown …` (or `export MSYS_NO_PATHCONV=1` once per shell).
