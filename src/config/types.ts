@@ -1,3 +1,5 @@
+import type { PendingLogin } from '../api/device-login.js';
+
 export interface ConfigSchema {
   version: string;
   active_key: string;
@@ -13,4 +15,5 @@ export interface CredentialKey {
 
 export interface CredentialsSchema {
   keys: Record<string, CredentialKey>;
+  pending_login?: PendingLogin | null;
 }

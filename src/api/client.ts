@@ -64,17 +64,21 @@ const DEFAULT_RETRY_DELAY_MS = 250;
 export class MonidAPI {
   private baseUrl: string;
   private apiKey: string;
+  private workspaceId?: string;
   private maxAttempts: number;
   private retryDelayMs: number;
 
   constructor(config: {
     baseUrl?: string;
     apiKey: string;
+    /** Only for login tokens: an API key is bound to its own workspace. */
+    workspaceId?: string;
     maxAttempts?: number;
     retryDelayMs?: number;
   }) {
     this.baseUrl = (config.baseUrl ?? API_BASE_URL).replace(/\/+$/, '');
     this.apiKey = config.apiKey;
+    this.workspaceId = config.workspaceId;
     this.maxAttempts = Math.max(1, config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
     this.retryDelayMs = config.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   }
@@ -158,6 +162,7 @@ export class MonidAPI {
     const headers: Record<string, string> = {
       // No key → an anonymous call (the `/public/v1/*` routes).
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+      ...(this.workspaceId ? { 'x-workspace-id': this.workspaceId } : {}),
       'Content-Type': 'application/json',
       'X-Monid-Client': `cli@${VERSION}`,
       ...(opts?.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
@@ -372,6 +377,11 @@ export class MonidAPI {
 
   async listWorkspaces(): Promise<WorkspaceListResponse> {
     return this.request('GET', '/v1/auth/workspaces');
+  }
+
+  /** Create a key. The full key is in this response only. */
+  async createApiKey(label: string): Promise<{ apiKey: string; workspaceId: string }> {
+    return this.request('POST', '/v1/api-keys', { label });
   }
 
   // --- Resources ---
