@@ -12,6 +12,9 @@ const waitHint = (value: string) =>
   `-w/--wait takes an optional number of seconds, but got "${value}". ` +
   `Pass a bare -w to wait up to ${DEFAULT_WAIT_SEC}s, or a number such as -w 30.`;
 
+/** A run ID is a 26-character ULID; anything else after `-w` is a typo. */
+const RUN_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+
 /** A `-w` value read as cliffy's own number type does, or undefined if it is not a number. */
 function asSeconds(value: string): number | undefined {
   const n = Number(value);
@@ -48,8 +51,9 @@ export function waitSecondsOrRunIdType({ value }: TypeInput): number | string {
 
 /**
  * `monid runs get -w <runId>`: `-w` takes an optional value, so cliffy hands
- * the run ID to it. When no run ID came any other way, take the non-numeric
- * value as the run ID and wait with the default limit.
+ * the run ID to it. When no run ID came any other way and the value looks like
+ * one, take it as the run ID and wait with the default limit. Any other
+ * non-number (`-w 5s`) fails with the hint instead of being looked up.
  */
 export function splitWaitAndRunId(
   wait: number | string | true | undefined,
@@ -57,6 +61,6 @@ export function splitWaitAndRunId(
   option: string | undefined,
 ): { wait: number | true | undefined; positional: string | undefined } {
   if (typeof wait !== 'string') return { wait, positional };
-  if (!positional && !option) return { wait: true, positional: wait };
+  if (!positional && !option && RUN_ID_PATTERN.test(wait)) return { wait: true, positional: wait };
   throw new MonidError('INVALID_INPUT', waitHint(wait));
 }

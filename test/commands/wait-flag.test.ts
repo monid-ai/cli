@@ -8,7 +8,7 @@ import { DEFAULT_WAIT_SEC, splitWaitAndRunId, waitSecondsOrRunIdType, waitSecond
 
 const ENTRY = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
 
-const RUN_ID = '01RUN';
+const RUN_ID = '01JGXYZABCDEFGHJKMNPQRSTVW';
 const runBody = (status: string) => ({
   runId: RUN_ID,
   provider: 'prov',
@@ -126,6 +126,15 @@ describe('monid runs get -w', () => {
     expect(requests).toEqual([]);
   });
 
+  it('a non-number that is not a run ID fails with the hint, before any request', async () => {
+    const { code, out } = await monid('runs', 'get', '-w', '5s', '-j');
+    expect(code).toBe(1);
+    const { error } = JSON.parse(out);
+    expect(error.code).toBe('INVALID_INPUT');
+    expect(error.message).toContain('-w/--wait takes an optional number of seconds, but got "5s"');
+    expect(requests).toEqual([]);
+  });
+
   it('--help gives the default wait and no longer warns about the swallowed ID', async () => {
     const { out } = await monid('runs', 'get', '--help');
     const text = out.replace(/\s+/g, ' ');
@@ -151,6 +160,7 @@ describe('wait value helpers', () => {
     expect(splitWaitAndRunId(RUN_ID, undefined, undefined)).toEqual({ wait: true, positional: RUN_ID });
     expect(splitWaitAndRunId(30, RUN_ID, undefined)).toEqual({ wait: 30, positional: RUN_ID });
     expect(splitWaitAndRunId(true, undefined, RUN_ID)).toEqual({ wait: true, positional: undefined });
+    expect(() => splitWaitAndRunId('5s', undefined, undefined)).toThrow('but got "5s"');
     expect(() => splitWaitAndRunId('abc', RUN_ID, undefined)).toThrow('but got "abc"');
     expect(() => splitWaitAndRunId('abc', undefined, RUN_ID)).toThrow('but got "abc"');
   });
