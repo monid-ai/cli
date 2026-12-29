@@ -5,6 +5,7 @@ import { VERSION } from './config/constants.js';
 import { balanceCommand } from './commands/balance.js';
 import { spendCommand } from './commands/spend.js';
 import { topupCommand } from './commands/topup.js';
+import { loginCommand } from './commands/login.js';
 import { keysCommand } from './commands/keys/index.js';
 import { discoverCommand } from './commands/discover.js';
 import { inspectCommand } from './commands/inspect.js';
@@ -47,6 +48,7 @@ const cli = new Command()
   .command('spend', spendCommand)
   .command('topup', topupCommand)
   .command('wallet', walletCommand)
+  .command('login', loginCommand)
   .command('keys', keysCommand)
   .command('generate_session_id', generateSessionIdCommand)
   .command('feedback', feedbackCommand)

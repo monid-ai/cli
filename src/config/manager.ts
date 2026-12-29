@@ -5,6 +5,7 @@ import { MonidError } from '../utils/error.js';
 import { validateApiKeyFormat, extractApiKeyPrefix } from '../utils/keys.js';
 import { fetchLatestVersion, isNewerVersion } from '../utils/update-check.js';
 import type { UpdateInfo } from '../utils/update-check.js';
+import type { PendingLogin } from '../api/device-login.js';
 import type { ConfigSchema, CredentialsSchema, CredentialKey } from './types.js';
 
 /** Environment variable that supplies the API key without the credential store. */
@@ -136,6 +137,15 @@ export class ConfigManager {
   hasKey(label: string): boolean {
     const keys = this.getAllKeys();
     return label in keys;
+  }
+
+  /** A `monid login --no-wait` waiting for approval (0600, with the keys). */
+  getPendingLogin(): PendingLogin | undefined {
+    return this.credentials.get('pending_login') ?? undefined;
+  }
+
+  setPendingLogin(login: PendingLogin | undefined): void {
+    this.credentials.set('pending_login', login ?? null);
   }
 
   getKeyCount(): number {

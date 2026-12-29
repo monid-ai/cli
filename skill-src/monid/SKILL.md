@@ -68,6 +68,8 @@ Both steps write outside the workspace. If your sandbox blocks them, request ele
 
 To use Monid's API endpoints, you need an API key. When helping a user set up Monid for the first time:
 
+**Try `monid login` first.** Never try to sign up for the user in your own browser: sign-up has a human check that stops automated browsers. Run `monid login --no-wait -j`, give the user the `url` and `code` it prints, and ask them to open the link in their own browser, sign up or log in, and approve the code. When they say it is done, run `monid login --resume`. The key is saved and active; skip to step 4. If login is not available, use the steps below.
+
 1. Ask the user to create an account at https://app.monid.ai if they don't have one.
 2. Ask the user to generate an API key at https://app.monid.ai/access/api-keys.
 3. Once they have the key, offer to save it for them — ask them to paste it, then run:
@@ -218,6 +220,7 @@ Each command supports `--help` for full usage. Here's what's available:
 | `monid dispute` | Dispute the charge for runs that did not deliver (`-r <runId>` repeatable, `--reason`, `-u <userQuery>`, `-d <discoverQuery>` and `-c <contextRunId>` repeatable) |
 | `monid whoami` | Show the authenticated user and workspace (`--workspaces` to list all workspaces you belong to) |
 | `monid setup` | Complete CLI setup after installation (no API key required) |
+| `monid login` | Sign up or log in from the user's own browser and save a key here (`-l <label>`, `--no-wait`, `--resume`, `-j`) |
 | `monid keys add` | Add an API key (`-k <key> -l <label>`) |
 | `monid keys list` | Show configured keys |
 | `monid keys remove` | Remove a key (`-l <label>`, `-f` to skip confirmation, required with `-j`) |

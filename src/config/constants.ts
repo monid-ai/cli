@@ -39,6 +39,13 @@ export function webBaseUrlFor(apiBaseUrl: string): string {
 export const WEB_BASE_URL =
   process.env.MONID_WEB_BASE_URL ?? webBaseUrlFor(API_BASE_URL);
 
+/**
+ * Public id of the Clerk OAuth application `monid login` uses. Not a secret.
+ * Empty until that application exists with "Device authorization grant" on
+ * (one per Clerk instance); until then `monid login` says how to add a key.
+ */
+export const OAUTH_CLIENT_ID = process.env.MONID_OAUTH_CLIENT_ID ?? '';
+
 export const NPM_REGISTRY_URL =
   'https://registry.npmjs.org/@monid-ai/cli/latest';
 
