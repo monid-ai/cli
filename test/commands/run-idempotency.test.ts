@@ -141,3 +141,39 @@ describe('monid run: Idempotency-Key and recovery from a gateway 504', () => {
     expect(doc.error.idempotencyKey).toBe('job-10');
   });
 });
+
+// MON-1099: the endpoint is being re-indexed, so the API refused the run
+// before creating it.
+describe('monid run: 503 ENDPOINT_UNAVAILABLE', () => {
+  const message =
+    "Endpoint '/v1/email/verify' of provider 'contactout' is being updated, so the run was not started. " +
+    'Only this endpoint is affected, not your request. Nothing was charged, and it is safe to retry in about a minute.';
+  const unavailable = (errorCode: string) => () =>
+    Response.json({ code: 503, message, errorCode }, { status: 503, headers: { 'Retry-After': '60' } });
+
+  it('prints the server message as is, without the "may have been created" hint', async () => {
+    answers = [unavailable('ENDPOINT_UNAVAILABLE')];
+    const { code, err } = await monidRun('--idempotency-key', 'job-11');
+    expect(code).toBe(1);
+    expect(err.trim()).toBe(`monid: error: ${message}`);
+    expect(keys).toEqual(['job-11']);
+  });
+
+  it('keeps retryAfterSeconds in --json, and names no key: there is no run to get back', async () => {
+    answers = [unavailable('ENDPOINT_UNAVAILABLE')];
+    const { code, out } = await monidRun('-j', '--idempotency-key', 'job-12');
+    expect(code).toBe(1);
+    expect(JSON.parse(out)).toEqual({ error: { code: 'ENDPOINT_UNAVAILABLE', message, retryAfterSeconds: 60 } });
+  });
+
+  it('a SERVICE_UNAVAILABLE with the same message keeps the wrapper, the key and the hint', async () => {
+    answers = [unavailable('SERVICE_UNAVAILABLE')];
+    const { code, err } = await monidRun('--idempotency-key', 'job-13');
+    expect(code).toBe(1);
+    expect(err.trim()).toBe(
+      `monid: error: Something went wrong. Please try again later. (${message})\n` +
+        '  Idempotency key: job-13\n' +
+        "  The run may still have been created. Wait 60s, then repeat the same command with --idempotency-key 'job-13' to get it without a second charge.",
+    );
+  });
+});
