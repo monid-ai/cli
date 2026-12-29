@@ -256,6 +256,73 @@ const UNGATED_TIER_INSPECT: InspectResponse = {
   },
 } as unknown as InspectResponse;
 
+describe('fixed fees on PER_RESULT leaves', () => {
+  const usd = (value: number) => ({ value, currency: 'USD' });
+  const feeCell = (fee: number, rate: number) => ({
+    type: 'PER_RESULT',
+    amount: usd(rate),
+    flatFee: usd(fee),
+  });
+  // Shape served for a route matrix whose cells bill "$0.012 + $0 per
+  // result": the top-level amount is the cheapest cell RATE ($0).
+  const routeMatrix = (cells: { fee: number; rate: number }[]): Price => ({
+    type: 'PER_UNIT_MATRIX',
+    amount: usd(0),
+    selectors: [{ label: 'Route', key: 'route', in: 'body' }],
+    variants: cells.map((c, i) => ({
+      when: { route: i === 0 ? false : `r${i}` },
+      price: feeCell(c.fee, c.rate),
+    })),
+  });
+
+  it('lists a $0-rate matrix with a fixed fee at the fee, never "$0 / result"', () => {
+    const out = plain(formatPriceCompact(routeMatrix([
+      { fee: 0.012, rate: 0 },
+      { fee: 0.012, rate: 0 },
+    ])));
+    expect(out).toBe('$0.012 / call');
+    expect(out).not.toContain('$0 / result');
+  });
+
+  it('shows the shared fee before the rate range', () => {
+    const out = plain(formatPriceCompact(routeMatrix([
+      { fee: 0.006, rate: 0.00084 },
+      { fee: 0.006, rate: 0.00167 },
+    ])));
+    expect(out).toBe('$0.006 + $0.00084-$0.00167 / result');
+  });
+
+  it('reads "varies" when cells carry different fees', () => {
+    const out = plain(formatPriceCompact(routeMatrix([
+      { fee: 0.01, rate: 0.001 },
+      { fee: 0.02, rate: 0.001 },
+    ])));
+    expect(out).toBe('varies');
+  });
+
+  it('shows a TIERED PER_RESULT default\'s fee', () => {
+    const p: Price = {
+      type: 'TIERED',
+      amount: usd(0.0015),
+      default: feeCell(0.0015, 0.0001),
+    };
+    expect(plain(formatPriceCompact(p))).toBe('from $0.0015 + $0.0001/result');
+  });
+
+  it('inspect variant rows show each cell\'s fee', () => {
+    const out = captureInspect({
+      ...UNGATED_TIER_INSPECT,
+      price: routeMatrix([
+        { fee: 0.012, rate: 0 },
+        { fee: 0.006, rate: 0.001 },
+      ]),
+    } as unknown as InspectResponse);
+    expect(out).toContain('- route=false: $0.012 / call');
+    expect(out).toContain('- route=r1: $0.006 + $0.001 / result');
+    expect(out).not.toContain('$0 / result');
+  });
+});
+
 describe('formatInspectResult', () => {
   it('renders a TIERED tier that has no `when` gate instead of throwing', () => {
     // Regression: `Object.entries(t.when)` threw "Cannot convert undefined or
