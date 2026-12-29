@@ -1544,6 +1544,16 @@ function amountValue(a: PriceAmount | undefined): number | undefined {
   return undefined;
 }
 
+/**
+ * The fixed fee of a PER_RESULT leaf (`flatFee`, billed once per run that
+ * bills a result), or 0 when the amount is not such a leaf or has none.
+ */
+function leafFlatFee(a: PriceAmount | undefined): number {
+  if (a == null || typeof a === 'number' || !isNestedPrice(a)) return 0;
+  if (a.type !== 'PER_RESULT') return 0;
+  return amountValue(a.flatFee) ?? 0;
+}
+
 /** "1M", "1.5K", "1000" — compact human count for a per-unit divisor. */
 function compactCount(n: number): string {
   if (n >= 1_000_000 && n % 1_000_000 === 0) return `${n / 1_000_000}M`;
@@ -1565,7 +1575,17 @@ function compactCount(n: number): string {
 function formatAmount(a: PriceAmount | undefined): string {
   if (a == null) return chalk.gray('n/a');
   if (typeof a === 'number') return `$${a}`;
-  if (isNestedPrice(a)) return `${formatAmount(a.amount)}${perUnitSuffix(a)}`;
+  if (isNestedPrice(a)) {
+    const fee = leafFlatFee(a);
+    if (fee > 0) {
+      // A PER_RESULT leaf with a fixed fee: the fee first, then the rate.
+      // A $0 rate leaves only the fee ("$0.012 / call"), never "$0 / result".
+      const rate = amountValue(a.amount);
+      if (rate === 0) return `$${fee} / call`;
+      return `$${fee} + ${formatAmount(a.amount)}${perUnitSuffix(a)}`;
+    }
+    return `${formatAmount(a.amount)}${perUnitSuffix(a)}`;
+  }
   // Plain { value, currency } money leaf.
   return typeof a.value === 'number' ? `$${a.value}` : chalk.gray('n/a');
 }
@@ -1647,11 +1667,17 @@ function formatMatrixRange(p: Price): string {
   // Unit suffix comes from any priced cell (they share the divisor/type in
   // practice); prefer the first variant cell, else the default leaf.
   const suffix = perUnitSuffix(amounts[0]) || perUnitSuffix(p.default);
+  const range = min === max ? `$${min}` : `$${min}-$${max}`;
 
-  if (min === max) {
-    return `$${min}${suffix}`;
-  }
-  return `$${min}-$${max}${suffix}`;
+  // PER_RESULT cells may carry a fixed fee billed once per run. Ignoring it
+  // listed e.g. a "$0.012 + $0 per result" card as "$0 / result".
+  const fees = amounts.map(leafFlatFee);
+  if (fees.every((f) => f === 0)) return `${range}${suffix}`;
+  // Cells with different fees have no single headline: the inspect
+  // variant rows show each one.
+  if (fees.some((f) => f !== fees[0])) return chalk.gray('varies');
+  if (max === 0) return `$${fees[0]} / call`;
+  return `$${fees[0]} + ${range}${suffix}`;
 }
 
 /** "minute", "5 minutes", "month" — human unit from a {unit, count} period. */
@@ -1676,9 +1702,14 @@ function formatTieredCompact(p: Price): string {
     case 'PER_CALL':
       base = `${formatAmount(d.amount)}/call`;
       break;
-    case 'PER_RESULT':
-      base = `${formatAmount(d.amount)}/result`;
+    case 'PER_RESULT': {
+      const fee = leafFlatFee(d);
+      const rate = amountValue(d.amount);
+      base = fee > 0 && rate === 0
+        ? `$${fee}/call`
+        : `${fee > 0 ? `$${fee} + ` : ''}${formatAmount(d.amount)}/result`;
       break;
+    }
     case 'METERED':
       base = `${formatAmount(d.amount)}/${
         unitLabel(typeof d.per === 'number' ? undefined : d.per)
