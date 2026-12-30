@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import type {
   EndpointHealthStatus,
   ResourceState,
+  RunOutcome,
   RunStatus,
 } from '../api/types.js';
 
@@ -41,6 +42,19 @@ export function statusBadge(status: RunStatus): string {
       return chalk.red(status);
     default:
       return status;
+  }
+}
+
+export function outcomeBadge(outcome: RunOutcome): string {
+  switch (outcome) {
+    case 'SUCCEEDED':
+      return chalk.green(outcome);
+    case 'FAILED':
+      return chalk.red(outcome);
+    case 'PENDING':
+      return chalk.yellow(outcome);
+    default:
+      return outcome;
   }
 }
 

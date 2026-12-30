@@ -3,8 +3,14 @@
  * Must have at least 3 underscore-separated parts, first part must be "monid".
  */
 export function validateApiKeyFormat(key: string): boolean {
+  // A key never holds whitespace. A line break inside one (a pasted or
+  // piped value with an extra line) would also put that text in the
+  // Authorization header, and fetch's error message would echo it.
+  if (/\s/.test(key)) return false;
   const parts = key.split('_');
   if (parts.length < 3) return false;
+  // `monid_live_` (no secret) or `monid__x`: every segment must have text.
+  if (parts.some((p) => p.length === 0)) return false;
   if (parts[0] !== 'monid') return false;
   return true;
 }

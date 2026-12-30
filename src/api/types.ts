@@ -218,6 +218,35 @@ export function isTerminalRunStatus(status: RunStatus): boolean {
   return TERMINAL_RUN_STATUSES.has(status);
 }
 
+/**
+ * Whether a run succeeded: its `status` (did it finish?) and the provider's
+ * answer (did the provider succeed?) combined into one verdict.
+ */
+export type RunOutcome = 'PENDING' | 'SUCCEEDED' | 'FAILED';
+
+/**
+ * The run's outcome: the API's own `outcome` when it sent one, else the same
+ * rule computed here, for an API that predates the field.
+ *
+ * - PENDING: the run has not finished (READY, RUNNING, STOPPING).
+ * - SUCCEEDED: COMPLETED, with no provider error body and no HTTP status of
+ *   400 or above.
+ * - FAILED: everything else, that is a COMPLETED run whose provider failed,
+ *   and every FAILED, TIMED_OUT, BLOCKED or STOPPED run.
+ */
+export function runOutcome(run: {
+  status: RunStatus;
+  outcome?: RunOutcome;
+  providerResponse?: { httpStatus?: number; error?: unknown };
+}): RunOutcome {
+  if (run.outcome) return run.outcome;
+  if (!isTerminalRunStatus(run.status)) return 'PENDING';
+  if (run.status !== 'COMPLETED') return 'FAILED';
+  const providerFailed =
+    Boolean(run.providerResponse?.error) || (run.providerResponse?.httpStatus ?? 0) >= 400;
+  return providerFailed ? 'FAILED' : 'SUCCEEDED';
+}
+
 // --- Control Snapshots ---
 //
 // The API serializes every control amount as a plain USD number (dollars)
@@ -378,11 +407,24 @@ export interface InspectResponse {
 
 // --- Run ---
 
+/**
+ * The quota a `POST /v1/run` left, from its `RateLimit-*` headers: the
+ * binding (least headroom) limit's size, the calls still allowed now, and
+ * the seconds until more quota. Only the values the server sent are present.
+ */
+export interface RunRateLimit {
+  limit?: number;
+  remaining?: number;
+  reset?: number;
+}
+
 export interface RunResponse {
   runId: string;
   provider: string;
   endpoint: string;
   status: RunStatus;
+  /** Absent on an older API: read it through `runOutcome()`. */
+  outcome?: RunOutcome;
   price: Price;
   cost?: Cost | null;
   createdAt: string;
@@ -398,6 +440,8 @@ export interface RunResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 export interface RunDetailResponse {
@@ -407,6 +451,8 @@ export interface RunDetailResponse {
   providerName?: string;
   endpoint: string;
   status: RunStatus;
+  /** Absent on an older API: read it through `runOutcome()`. */
+  outcome?: RunOutcome;
   input?: EndpointInput;
   /** The provider's body; `null` when there is none (see `RunResponse.output`). */
   output?: Record<string, unknown> | null;
@@ -424,6 +470,8 @@ export interface RunDetailResponse {
   hints?: Hints;
   /** @deprecated Use `hints` instead. */
   usage?: Usage;
+  /** Set by the CLI on a `monid run` answer (not an API field). */
+  rateLimit?: RunRateLimit;
 }
 
 // --- Run Stop ---
@@ -443,6 +491,8 @@ export interface RunListItem {
   providerName?: string;
   endpoint: string;
   status: RunStatus;
+  /** Absent on an older API: read it through `runOutcome()`. */
+  outcome?: RunOutcome;
   error?: RunError | string;
   providerResponse?: ProviderResponse;
   price: Price;
@@ -507,6 +557,8 @@ export interface RedeemedPromoCode {
 export interface PromoCodesListResponse {
   items: RedeemedPromoCode[];
   cursor?: string;
+  /** Added by the CLI (not the API) when no signup credit is listed. */
+  notes?: string[];
 }
 
 export interface RedeemPromoCodeResponse {
@@ -746,4 +798,34 @@ export interface TopupSessionResponse {
   sessionId: string;
   /** Hosted checkout page — open it to pay. */
   url: string;
+}
+
+// --- Usage (GET /v1/usage) ---
+
+export interface UsageProvider {
+  provider: string;
+  providerName?: string;
+  runs: number;
+  cost: number;
+}
+
+export interface UsageEndpoint extends UsageProvider {
+  endpoint: string;
+}
+
+/**
+ * `GET /v1/usage`: amounts in dollars. Only the fields the CLI renders;
+ * the response also carries `grain`, `buckets` and `series` (which `-j` prints as sent).
+ */
+export interface UsageResponse {
+  range: string;
+  from: string;
+  to: string;
+  currency: string;
+  top?: string;
+  totals: { runs: number; cost: number };
+  providerCount: number;
+  endpointCount: number;
+  providers: UsageProvider[];
+  endpoints: UsageEndpoint[];
 }
