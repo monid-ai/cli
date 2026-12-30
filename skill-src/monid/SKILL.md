@@ -327,7 +327,7 @@ monid run -p apify -e /apidojo/tweet-scraper \
 # -> Run ID: 01HTWIT...
 
 monid run -p apify -e /harvestapi/linkedin-post-search \
-  -i '{"keywords":"AI","maxResults":20}'
+  -i '{"searchQueries":["AI"],"maxPosts":20}'
 # -> Run ID: 01HLINK...
 
 # Poll both runs independently
