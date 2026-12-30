@@ -410,3 +410,101 @@ describe('monid run: remaining quota from RateLimit-* headers', () => {
     expect(human.out).not.toContain('Rate limit:');
   });
 });
+
+// The server-side run wait (RFC 7240 `Prefer: wait=N`): the CLI says how long
+// the server may hold the run request, and reads `Preference-Applied`.
+describe('monid run: Prefer and the server-side wait', () => {
+  const running = { runId: '01RUNWAIT', provider: 'contactout', endpoint: '/v1/email/verify', status: 'RUNNING' };
+  const done = { ...completed(200), runId: '01RUNWAIT' };
+  let seen: { method: string; prefer: string | null }[] = [];
+  let handle: (req: Request, n: number) => Response | Promise<Response> = () => Response.json(done);
+  const fake = Bun.serve({
+    port: 0,
+    fetch: (req) => {
+      seen.push({ method: req.method, prefer: req.headers.get('prefer') });
+      return handle(req, seen.length);
+    },
+  });
+  afterAll(() => fake.stop(true));
+
+  async function cli(...args: string[]): Promise<{ code: number; out: string; err: string }> {
+    seen = [];
+    const proc = Bun.spawn([process.execPath, ENTRY, 'run', '-p', 'contactout', '-e', '/v1/email/verify', ...args], {
+      env: { ...process.env, XDG_CONFIG_HOME: configHome(), MONID_API_BASE_URL: `http://localhost:${fake.port}` },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    return { code: await proc.exited, out, err };
+  }
+
+  it('run -w 20 sends Prefer: wait=20 on the POST, and one request when the run finished', async () => {
+    handle = () => Response.json(done, { headers: { 'Preference-Applied': 'wait=20' } });
+    const { code, out } = await cli('-w', '20');
+    expect(seen).toEqual([{ method: 'POST', prefer: 'wait=20' }]);
+    expect(out).toContain('Outcome:  SUCCEEDED');
+    expect(code).toBe(0);
+  });
+
+  it('run -w N goes on with GET and the time left when the POST answers 202', async () => {
+    handle = (req) =>
+      req.method === 'POST'
+        ? Response.json(running, { status: 202, headers: { 'Preference-Applied': 'wait=0' } })
+        : Response.json(done, { headers: { 'Preference-Applied': 'wait=5' } });
+    const { code, out } = await cli('-w', '20');
+    expect(seen.map((s) => s.method)).toEqual(['POST', 'GET']);
+    expect(seen[0].prefer).toBe('wait=20');
+    // The time left before the same deadline (a 1 s floor between requests).
+    expect(seen[1].prefer).toMatch(/^wait=(19|20)$/);
+    expect(out).toContain('Outcome:  SUCCEEDED');
+    expect(code).toBe(0);
+  });
+
+  it('run --no-wait sends Prefer: respond-async and prints the pending run at once', async () => {
+    handle = () => Response.json({ ...running, hints: { 'Get the result': 'monid runs get -r 01RUNWAIT --wait 90' } }, { status: 202 });
+    const { code, out } = await cli('--no-wait');
+    expect(seen).toEqual([{ method: 'POST', prefer: 'respond-async' }]);
+    expect(out).toContain('Run ID: 01RUNWAIT');
+    expect(out).toContain('monid runs get -r 01RUNWAIT --wait 90');
+    expect(code).toBe(0);
+  });
+
+  it.each([['--no-wait', '-w', '5'], ['-w', '5', '--no-wait']])('run %s %s %s is a usage error, nothing sent', async (...flags) => {
+    const { code, err } = await cli(...flags);
+    expect(code).not.toBe(0);
+    expect(err).toContain('--no-wait and -w/--wait cannot be used together');
+    expect(seen).toEqual([]);
+  });
+
+  it('run with neither flag sends no Prefer', async () => {
+    handle = () => Response.json(done);
+    const { code } = await cli();
+    expect(seen).toEqual([{ method: 'POST', prefer: null }]);
+    expect(code).toBe(0);
+  });
+
+  it('a 202 with a RUNNING run (after the server waited) prints the pending run and its hints', async () => {
+    handle = () =>
+      Response.json(
+        { ...running, hints: { 'Get the result': 'monid runs get -r 01RUNWAIT --wait 90' } },
+        { status: 202, headers: { 'Preference-Applied': 'wait=90' } },
+      );
+    const { code, out, err } = await cli();
+    expect(out).toContain('Run ID: 01RUNWAIT');
+    expect(out).toContain('Status: RUNNING');
+    expect(out).toContain('monid runs get -r 01RUNWAIT --wait 90');
+    expect(err).not.toContain('monid: error');
+    expect(code).toBe(0);
+  });
+
+  it('a server that ignores Prefer (no Preference-Applied) still works by polling', async () => {
+    handle = (req, n) =>
+      req.method === 'POST'
+        ? Response.json(running, { status: 202 })
+        : Response.json(n >= 3 ? done : running);
+    const { code, out } = await cli('-w', '20');
+    expect(seen.map((s) => s.method)).toEqual(['POST', 'GET', 'GET']);
+    expect(out).toContain('Outcome:  SUCCEEDED');
+    expect(code).toBe(0);
+  });
+});

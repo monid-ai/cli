@@ -14,7 +14,8 @@ import {
   stopSpinner,
 } from '../output/spinner.js';
 import { statusBadge } from '../output/colors.js';
-import { pollUntilDone, PollTimeoutError } from '../utils/poll.js';
+import { waitUntilDone, PollTimeoutError, type WaitedAnswer } from '../utils/poll.js';
+import { getRunWaited } from './runs/get.js';
 import { isTerminalRunStatus, runOutcome, type RunDetailResponse, type RunRateLimit } from '../api/types.js';
 import { endpointOption, filePathOption } from '../utils/msys.js';
 
@@ -24,7 +25,14 @@ import { endpointOption, filePathOption } from '../utils/msys.js';
  * split at the space, so cliffy only sees stray arguments. Say why.
  */
 function strippedQuotesHint(error: Error): void {
-  if (!(error instanceof ValidationError) || !error.message.startsWith('No arguments allowed')) return;
+  if (!(error instanceof ValidationError)) return;
+  // `--no-wait` is the negation of `--wait`, so cliffy reports the pair as
+  // one option given twice. Say what is wrong in the flags the user typed.
+  if (/can only occur once/.test(error.message) && process.argv.includes('--no-wait')) {
+    console.error('error: --no-wait and -w/--wait cannot be used together: pick one.');
+    process.exit(error.exitCode);
+  }
+  if (!error.message.startsWith('No arguments allowed')) return;
   console.error(
     `error: ${error.message}\n` +
       'If you passed inline JSON with -i, --query or --path, your shell probably removed its double quotes ' +
@@ -55,7 +63,8 @@ export const runCommand = new Command()
   .option('--query-file <queryFile:string>', 'Read query parameters from a JSON file.', { value: filePathOption })
   .option('--path <path:string>', 'Path parameters JSON string.', { conflicts: ['path-file'] })
   .option('--path-file <pathFile:string>', 'Read path parameters from a JSON file.', { value: filePathOption })
-  .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds).')
+  .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds, default 300); the server holds the request until the run finishes.')
+  .option('--no-wait', 'Return at once with the run ID, even on a sync endpoint (collect the result later with monid runs get).')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option(
@@ -110,9 +119,30 @@ export const runCommand = new Command()
         startSpinner(`Starting run: ${provider}/${endpoint}...`);
       }
 
+      // How long the server may hold the run (`Prefer`):
+      //   -w [N]     `wait=<N>` (300 s without N): the server clamps it to the
+      //              workspace's cap and answers when the run finishes or the
+      //              wait is over; a run still going is then asked for again
+      //              with the time left.
+      //   --no-wait  `respond-async`: answer at once with the run ID.
+      //   neither    no header: the server's default for the endpoint (wait
+      //              on a sync endpoint, answer at once on an async one).
+      // (-w 0 is falsy and, as before, means "don't wait": no header.)
+      const waitStartedAt = Date.now();
+      const deadline =
+        wait ? waitStartedAt + (typeof wait === 'number' ? wait * 1000 : 300_000) : undefined;
+      let runAnswer: { preferenceApplied?: number; tookMs: number } = { tookMs: 0 };
+      const runWait =
+        wait === false
+          ? { respondAsync: true as const }
+          : deadline !== undefined
+            ? { until: deadline, onAnswer: (i: typeof runAnswer) => { runAnswer = i; } }
+            : undefined;
+
       // Fire the run
       const runRes = await api.run(provider, endpoint, bodyData, queryParams, pathParams, {
         idempotencyKey,
+        wait: runWait,
       });
       const runAnsweredAt = Date.now();
       // The run call's quota, `reset` counted from the moment it is printed:
@@ -180,27 +210,31 @@ export const runCommand = new Command()
           updateSpinner(`Running ${runRes.runId}...`);
         }
 
-        const timeoutMs =
-          typeof wait === 'number' ? wait * 1000 : 300_000;
-
-        const pollStartedAt = Date.now();
+        // The POST already waited on the server: go on asking for the run
+        // with the time left before the same deadline.
+        const first: WaitedAnswer<RunDetailResponse> = {
+          result: runRes as RunDetailResponse,
+          ...runAnswer,
+        };
         try {
-          result = await pollUntilDone<RunDetailResponse>(
+          result = await waitUntilDone<RunDetailResponse>(
             async () => {
-              const r = await api.getRun(runRes.runId);
-              createdRun = { runId: runRes.runId, status: r.status };
+              const r = await getRunWaited(api, runRes.runId, deadline!);
+              createdRun = { runId: runRes.runId, status: r.result.status };
               return r;
             },
             (r) => isTerminalRunStatus(r.status),
-            timeoutMs,
+            deadline!,
+            first,
           );
         } catch (err) {
           // A healthy run that outlived --wait is pending, not failed: hand
           // back its last state and how to resume, and exit 0.
           if (!(err instanceof PollTimeoutError)) throw err;
           result = err.lastResult as RunDetailResponse;
-          // The time actually waited, which a last backoff can stretch.
-          waitedSec = Math.round((Date.now() - pollStartedAt) / 1000);
+          // The time actually waited (the run call included), which a last
+          // request can stretch.
+          waitedSec = Math.round((Date.now() - waitStartedAt) / 1000);
         }
         // The poll's answer carries no quota; keep what the run call left,
         // with `reset` still counted from now rather than from the run call.

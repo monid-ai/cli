@@ -111,3 +111,102 @@ describe('monid runs get / list: Outcome', () => {
     expect(code).toBe(0);
   });
 });
+
+// `runs get -w N` waits on the server (`Prefer: wait=<seconds left>`) instead
+// of polling, and asks again with the time left while the run is going.
+describe('monid runs get -w: the server-side wait', () => {
+  const run = (status: string) => ({
+    runId: '01WAIT',
+    provider: 'tinyfish',
+    endpoint: '/free/search',
+    status,
+    ...(status === 'COMPLETED' ? { providerResponse: { httpStatus: 200 }, output: { ok: true } } : {}),
+    createdAt: '2026-12-30T00:00:00.000Z',
+  });
+  let seen: { prefer: string | null; at: number }[] = [];
+  let handle: (req: Request) => Response | Promise<Response> = () => Response.json(run('COMPLETED'));
+  const fake = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch: (req) => {
+      seen.push({ prefer: req.headers.get('prefer'), at: Date.now() });
+      return handle(req);
+    },
+  });
+  afterAll(() => fake.stop(true));
+
+  async function get(...args: string[]): Promise<{ code: number; out: string; ms: number }> {
+    seen = [];
+    const home = mkdtempSync(join(tmpdir(), 'monid-test-'));
+    mkdirSync(join(home, 'monid'));
+    writeFileSync(
+      join(home, 'monid', 'config.yaml'),
+      `active_key: test\nlast_update_check: "${new Date().toISOString()}"\n`,
+    );
+    writeFileSync(
+      join(home, 'monid', 'credentials.yaml'),
+      'keys:\n  test:\n    key: monid_test_key\n    prefix: monid_te\n    added_at: "2026-10-27T00:00:00Z"\n',
+    );
+    const started = Date.now();
+    const proc = Bun.spawn([process.execPath, ENTRY, 'runs', 'get', '01WAIT', ...args], {
+      env: { ...process.env, XDG_CONFIG_HOME: home, MONID_API_BASE_URL: `http://localhost:${fake.port}` },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const out = await new Response(proc.stdout).text();
+    return { code: await proc.exited, out, ms: Date.now() - started };
+  }
+
+  it('-w 30 sends Prefer: wait=30 and makes one request when the run is finished', async () => {
+    handle = () => Response.json(run('COMPLETED'), { headers: { 'Preference-Applied': 'wait=30' } });
+    const { code, out } = await get('-w', '30', '-j');
+    expect(seen.map((s) => s.prefer)).toEqual(['wait=30']);
+    expect(JSON.parse(out).status).toBe('COMPLETED');
+    expect(code).toBe(0);
+  });
+
+  it('-w 200 asks for all 200 s: the server clamps it, not the CLI', async () => {
+    handle = () => Response.json(run('COMPLETED'), { headers: { 'Preference-Applied': 'wait=90' } });
+    await get('-w', '200', '-j');
+    expect(seen.map((s) => s.prefer)).toEqual(['wait=200']);
+  });
+
+  it('a GET without -w sends no Prefer', async () => {
+    handle = () => Response.json(run('RUNNING'));
+    await get('-j');
+    expect(seen.map((s) => s.prefer)).toEqual([null]);
+  });
+
+  it('a clamped wait that ends with the run going asks again with the time left, then stops at the deadline: pending, exit 0', async () => {
+    // A server whose cap is 1 s: it holds each request min(asked, 1) s and
+    // answers RUNNING. Scaled down from "-w 200, cap 90" to keep the test short.
+    handle = async (req) => {
+      const asked = Number(/wait=(\d+)/.exec(req.headers.get('prefer') ?? '')?.[1] ?? 0);
+      const applied = Math.min(asked, 1);
+      await Bun.sleep(applied * 1000);
+      return Response.json(run('RUNNING'), { headers: { 'Preference-Applied': `wait=${applied}` } });
+    };
+    const { code, out, ms } = await get('-w', '3', '-j');
+    const prefers = seen.map((s) => s.prefer);
+    expect(prefers.slice(0, 3)).toEqual(['wait=3', 'wait=2', 'wait=1']);
+    // Back to back after a real server wait: no extra polls in between.
+    expect(seen.length).toBeLessThanOrEqual(4);
+    const doc = JSON.parse(out);
+    expect(doc.pending).toBe(true);
+    expect(doc.status).toBe('RUNNING');
+    expect(doc.waitedSec).toBe(3);
+    expect(ms).toBeLessThan(6000);
+    expect(code).toBe(0);
+  });
+
+  it('a server that ignores Prefer (no Preference-Applied) still works by polling', async () => {
+    let n = 0;
+    handle = () => Response.json(run(++n >= 2 ? 'COMPLETED' : 'RUNNING'));
+    const { code, out } = await get('-w', '20', '-j');
+    expect(seen.length).toBe(2);
+    // The plain 1 s backoff between polls, as before.
+    expect(seen[1].at - seen[0].at).toBeGreaterThanOrEqual(900);
+    expect(JSON.parse(out).status).toBe('COMPLETED');
+    expect(code).toBe(0);
+  });
+});
