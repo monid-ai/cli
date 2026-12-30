@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'bun:test';
-import { MonidAPI, retryAfterSeconds } from '../../src/api/client.js';
+import { MonidAPI, retryAfterSeconds, preferenceAppliedWait, MAX_REQUEST_WAIT_SEC } from '../../src/api/client.js';
 import { MonidError } from '../../src/utils/error.js';
 import { VERSION } from '../../src/config/constants.js';
 
@@ -682,5 +682,79 @@ describe('MonidAPI run with an Idempotency-Key (MON-1090)', () => {
       .then(() => null, (e: unknown) => e);
     expect((err as MonidError).code).toBe('INVALID_RESPONSE');
     expect((err as MonidError).idempotencyKey).toBe('k-bad');
+  });
+});
+
+describe('MonidAPI server-side run wait (Prefer)', () => {
+  const fast = { apiKey: 'test-key', baseUrl: 'https://api.example.test', retryDelayMs: 0 };
+  const running = '{"runId":"r1","status":"RUNNING"}';
+
+  /** Record each attempt's Prefer header and abort signal. */
+  function recordFetch(answer: (n: number) => Response | Promise<Response>) {
+    const seen: { prefer: string | null; signal?: AbortSignal | null }[] = [];
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      seen.push({ prefer: new Headers(init.headers).get('prefer'), signal: init.signal });
+      return answer(seen.length);
+    }) as typeof fetch;
+    return seen;
+  }
+
+  it('getRun with a wait sends Prefer: wait=<seconds left> and reports Preference-Applied', async () => {
+    const seen = recordFetch(() => new Response(running, { headers: { 'Preference-Applied': 'wait=90' } }));
+    let info: { preferenceApplied?: number; tookMs: number } | undefined;
+    await new MonidAPI(fast).getRun('r1', { wait: { until: Date.now() + 120_000, onAnswer: (i) => { info = i; } } });
+    expect(seen[0].prefer).toBe('wait=120');
+    expect(info?.preferenceApplied).toBe(90);
+  });
+
+  it('a missing Preference-Applied (an older server) is undefined, not an error', async () => {
+    recordFetch(() => new Response(running));
+    let info: { preferenceApplied?: number } | undefined;
+    const r = await new MonidAPI(fast).getRun('r1', { wait: { until: Date.now() + 5_000, onAnswer: (i) => { info = i; } } });
+    expect(r.status).toBe('RUNNING');
+    expect(info).toBeDefined();
+    expect(info?.preferenceApplied).toBeUndefined();
+  });
+
+  it('a retry asks for the time left then, never the whole wait again', async () => {
+    const seen = recordFetch(async (n) => {
+      if (n === 1) {
+        await Bun.sleep(1100);
+        return new Response('<html>504</html>', { status: 504, headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(running);
+    });
+    await new MonidAPI(fast).getRun('r1', { wait: { until: Date.now() + 3_000 } });
+    expect(seen.map((s) => s.prefer)).toEqual(['wait=3', 'wait=2']);
+  });
+
+  it("each attempt's own timeout is longer than its wait (wait + 30 s), and one ask is bounded", async () => {
+    const seen = recordFetch(() => new Response(running));
+    const t0 = Date.now();
+    await new MonidAPI(fast).getRun('r1', { wait: { until: t0 + 10_000 } });
+    await new MonidAPI(fast).getRun('r1', { wait: { until: t0 + 3_600_000 } });
+    expect(seen[0].signal).toBeInstanceOf(AbortSignal);
+    expect(seen[0].signal?.aborted).toBe(false);
+    expect(seen[1].prefer).toBe(`wait=${MAX_REQUEST_WAIT_SEC}`);
+  });
+
+  it('respondAsync sends Prefer: respond-async; no wait sends no Prefer', async () => {
+    const seen = recordFetch(() => new Response(running, { status: 202 }));
+    await new MonidAPI(fast).run('p', '/e', undefined, undefined, undefined, { wait: { respondAsync: true } });
+    await new MonidAPI(fast).run('p', '/e');
+    await new MonidAPI(fast).getRun('r1');
+    expect(seen.map((s) => s.prefer)).toEqual(['respond-async', null, null]);
+    expect(seen[1].signal ?? undefined).toBeUndefined();
+  });
+
+  it.each([
+    ['wait=90', 90],
+    ['wait=0', 0],
+    ['respond-async, wait=30', 30],
+    ['respond-async', undefined],
+    [null, undefined],
+    ['', undefined],
+  ])('preferenceAppliedWait(%p) is %p', (v, n) => {
+    expect(preferenceAppliedWait(v)).toBe(n);
   });
 });

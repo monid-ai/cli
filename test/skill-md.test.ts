@@ -134,3 +134,42 @@ describe('SKILL.md run outcome', () => {
     expect(rule15).toContain("the run's `outcome` is `FAILED` (it ended `FAILED`, `TIMED_OUT`, `BLOCKED` or `STOPPED`");
   });
 });
+
+describe('SKILL.md server-side --wait and --no-wait', () => {
+  const using = skill.slice(skill.indexOf('**Using `--wait`:**'), skill.indexOf('## Example Flows'));
+  const polling = skill.slice(skill.indexOf('## Polling Best Practices'), skill.indexOf('**Saving output:**'));
+
+  it('lists --no-wait for monid run in the commands table', () => {
+    const row = skill.split('\n').find((l) => l.startsWith('| `monid run` |')) ?? '';
+    expect(row).toContain('`-w` to wait, `--no-wait` to return at once');
+  });
+
+  it('says --wait waits on the server, with fewer requests, and falls back to polling', () => {
+    expect(using).toContain('It waits on the server');
+    expect(using).toContain('`Prefer: wait=N`');
+    expect(using).toContain('far fewer requests');
+    expect(using).toContain('the CLI falls back to polling with backoff');
+    expect(using).not.toContain('polling with built-in exponential backoff');
+  });
+
+  it('documents --no-wait, the server default without a flag and the pending 202', () => {
+    expect(using).toContain('`--no-wait` returns at once with the run ID');
+    expect(using).toContain('`Prefer: respond-async`');
+    expect(using).toContain('`--no-wait` and `-w` together is a usage error.');
+    expect(using).toContain('With neither flag, the server decides by endpoint');
+    expect(using).toContain('(an HTTP 202) is printed as a pending run');
+  });
+
+  it('points interactive checks at runs get -w instead of a polling loop', () => {
+    expect(polling).toContain('`monid runs get -r <runId> -w <seconds>`');
+    expect(polling).toContain('you need no polling loop');
+    const rule5 = skill.split('\n').find((l) => l.startsWith('5. **Prefer fire-and-check for interactive use**')) ?? '';
+    expect(rule5).toContain('`monid runs get -r <runId> -w 30`');
+    expect(rule5).toContain('`--no-wait`');
+  });
+
+  it('counts --no-wait among the pending exit-0 cases in Rule 15', () => {
+    const rule15 = skill.split('\n').find((l) => l.startsWith('15. **Exit code 1 from `monid run`')) ?? '';
+    expect(rule15).toContain('without `--wait`, with `--no-wait`, or a pending result after `--wait` ran out');
+  });
+});

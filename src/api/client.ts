@@ -1,6 +1,7 @@
 import { API_BASE_URL, VERSION } from '../config/constants.js';
 import { MonidError, type RateLimitDetails } from '../utils/error.js';
 import { canApplyProxyInProcess, hasProxyEnv } from '../utils/network.js';
+import { waitSecondsUntil } from '../utils/poll.js';
 import type {
   BalanceResponse,
   UsageResponse,
@@ -57,6 +58,37 @@ export class MonidPublicAPI {
   }
 }
 
+/**
+ * A server-side wait on a run request (RFC 7240 `Prefer: wait=N`), up to the
+ * deadline `until` (epoch ms). Every attempt asks for the seconds left then,
+ * so retries never wait longer in total. `onAnswer` gets the
+ * `Preference-Applied: wait=<n>` the server sent (undefined when absent: an
+ * older server that ignores `Prefer`) and how long the request took.
+ */
+export interface ServerWait {
+  until: number;
+  onAnswer?: (info: { preferenceApplied?: number; tookMs: number }) => void;
+}
+
+/** `ServerWait`, or `Prefer: respond-async` (answer at once). */
+export type RunWait = ServerWait | { respondAsync: true };
+
+/**
+ * The most one request asks the server to wait. The server clamps the wait
+ * to the workspace's cap (90 s by default, configurable, so the CLI does not
+ * assume it); this bound only keeps one request, plus the margin below,
+ * under the 300 s that Node's HTTP client allows for response headers.
+ */
+export const MAX_REQUEST_WAIT_SEC = 240;
+/** A waited request is given this much longer than its wait before it is aborted. */
+export const WAIT_REQUEST_MARGIN_SEC = 30;
+
+/** Seconds from `Preference-Applied: wait=<n>`, or undefined. */
+export function preferenceAppliedWait(v: string | null): number | undefined {
+  const m = v ? /(?:^|[\s,;])wait\s*=\s*"?(\d+)/i.exec(v) : null;
+  return m ? Number(m[1]) : undefined;
+}
+
 /** Total attempts (first try included) for a safely repeatable request. */
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 250;
@@ -106,7 +138,7 @@ export class MonidAPI {
     method: string,
     path: string,
     url: string,
-    init: RequestInit,
+    init: RequestInit | (() => RequestInit),
     retryable: boolean,
     opts?: { acceptRunBody?: boolean; idempotencyKey?: string },
   ): Promise<{ res: Response; raw: string }> {
@@ -116,7 +148,9 @@ export class MonidAPI {
       let res: Response | undefined;
       let raw = '';
       try {
-        res = await fetch(url, init);
+        // A function builds each attempt afresh: a waited request asks for
+        // the time left NOW, so a retry never multiplies the wait.
+        res = await fetch(url, typeof init === 'function' ? init() : init);
         if (res.status !== 204) raw = await res.text();
       } catch (cause) {
         // An error answer whose body dropped still has its status and
@@ -152,10 +186,12 @@ export class MonidAPI {
       label?: string;
       /** Sent as `Idempotency-Key`; makes the request safe to repeat. */
       idempotencyKey?: string;
+      /** How long the server may hold this run request (`Prefer`). */
+      wait?: RunWait;
     },
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`;
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       // No key → an anonymous call (the `/public/v1/*` routes).
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
       'Content-Type': 'application/json',
@@ -163,14 +199,40 @@ export class MonidAPI {
       ...(opts?.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
     };
 
+    const payload = body ? JSON.stringify(body) : undefined;
+    const init = (): RequestInit => {
+      const wait = opts?.wait;
+      if (!wait) return { method, headers: baseHeaders, body: payload };
+      if ('respondAsync' in wait) {
+        return { method, headers: { ...baseHeaders, Prefer: 'respond-async' }, body: payload };
+      }
+      const waitSec = Math.min(waitSecondsUntil(wait.until), MAX_REQUEST_WAIT_SEC);
+      return {
+        method,
+        headers: { ...baseHeaders, Prefer: `wait=${waitSec}` },
+        body: payload,
+        // Our own limit on one attempt: well past the wait asked for, so the
+        // server's answer at the end of its wait always arrives.
+        signal: AbortSignal.timeout((waitSec + WAIT_REQUEST_MARGIN_SEC) * 1000),
+      };
+    };
+
+    const sentAt = Date.now();
     const { res, raw } = await this.fetchWithRecovery(
       method,
       path,
       url,
-      { method, headers, body: body ? JSON.stringify(body) : undefined },
+      opts?.wait ? init : init(),
       method === 'GET' || opts?.idempotent === true || !!opts?.idempotencyKey,
       { acceptRunBody: opts?.acceptRunBody, idempotencyKey: opts?.idempotencyKey },
     );
+
+    if (opts?.wait && 'onAnswer' in opts.wait && opts.wait.onAnswer) {
+      opts.wait.onAnswer({
+        preferenceApplied: preferenceAppliedWait(res.headers.get('preference-applied')),
+        tookMs: Date.now() - sentAt,
+      });
+    }
 
     if (res.status === 204) {
       return undefined as T;
@@ -266,7 +328,7 @@ export class MonidAPI {
     body?: Record<string, unknown>,
     queryParams?: Record<string, unknown>,
     pathParams?: Record<string, unknown>,
-    opts?: { idempotencyKey?: string },
+    opts?: { idempotencyKey?: string; wait?: RunWait },
   ): Promise<RunResponse> {
     let input: Record<string, unknown> = {};
     if (body && Object.keys(body).length > 0) input.body = body;
@@ -280,11 +342,19 @@ export class MonidAPI {
       acceptRunBody: true,
       label: `${provider} ${endpoint}`,
       idempotencyKey: opts?.idempotencyKey,
+      wait: opts?.wait,
     });
   }
 
-  async getRun(runId: string): Promise<RunDetailResponse> {
-    return this.request('GET', `/v1/runs/${encodeURIComponent(runId)}`);
+  /**
+   * `GET /v1/runs/{runId}`. With `wait`, the server holds the request until
+   * the run finishes or the wait is over (`Prefer: wait=N`); without it, it
+   * answers at once.
+   */
+  async getRun(runId: string, opts?: { wait?: ServerWait }): Promise<RunDetailResponse> {
+    return this.request('GET', `/v1/runs/${encodeURIComponent(runId)}`, undefined, {
+      wait: opts?.wait,
+    });
   }
 
   async stopRun(runId: string): Promise<RunStopResponse> {

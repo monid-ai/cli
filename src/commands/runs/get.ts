@@ -11,7 +11,7 @@ import {
   updateSpinner,
   stopSpinner,
 } from '../../output/spinner.js';
-import { pollUntilDone, PollTimeoutError } from '../../utils/poll.js';
+import { waitUntilDone, PollTimeoutError, type WaitedAnswer } from '../../utils/poll.js';
 import { isTerminalRunStatus, type RunDetailResponse } from '../../api/types.js';
 import { resolveRunId } from './run-id.js';
 import { filePathOption } from '../../utils/msys.js';
@@ -21,7 +21,7 @@ export const runsGetCommand = new Command()
   .description('Get the status and result of a run.')
   .arguments('[runId:string]')
   .option('-r, --run-id <runId:string>', 'Run ID to look up.')
-  .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds). Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
+  .option('-w, --wait [timeout:number]', 'Wait for completion (timeout in seconds, default 300); the server holds each request until the run finishes. Put the run ID before -w, or pass it with -r: -w takes an optional number and would swallow it.')
   .option('-o, --output <file:string>', 'Write the result body to a file; files in it (audio, images, documents) are saved next to it.', { value: filePathOption })
   .option('--save <file:string>', 'Write the whole run (status, provider response, cost, hints and output) to a file.', { value: filePathOption })
   .option('-j, --json', 'Output as JSON.')
@@ -53,7 +53,8 @@ export const runsGetCommand = new Command()
       let waitedSec: number | undefined;
 
       if (wait !== undefined) {
-        // Poll until done
+        // Wait on the server (`Prefer: wait=<seconds left>`), asking again
+        // with the time left while the run is still going.
         const timeoutMs =
           typeof wait === 'number' ? wait * 1000 : 300_000;
 
@@ -61,18 +62,19 @@ export const runsGetCommand = new Command()
           updateSpinner(`Waiting for run ${runId}...`);
         }
 
-        const pollStartedAt = Date.now();
+        const waitStartedAt = Date.now();
+        const deadline = waitStartedAt + timeoutMs;
         try {
-          result = await pollUntilDone<RunDetailResponse>(
-            () => api.getRun(id),
+          result = await waitUntilDone<RunDetailResponse>(
+            () => getRunWaited(api, id, deadline),
             (r) => isTerminalRunStatus(r.status),
-            timeoutMs,
+            deadline,
           );
         } catch (err) {
           if (!(err instanceof PollTimeoutError)) throw err;
           result = err.lastResult as RunDetailResponse;
-          // The time actually waited, which a last backoff can stretch.
-          waitedSec = Math.round((Date.now() - pollStartedAt) / 1000);
+          // The time actually waited, which a last request can stretch.
+          waitedSec = Math.round((Date.now() - waitStartedAt) / 1000);
         }
       } else {
         result = await api.getRun(id);
@@ -130,3 +132,19 @@ export const runsGetCommand = new Command()
       handleError(err, json, savedRun ? undefined : save);
     }
   });
+
+/**
+ * One `GET /v1/runs/{runId}` that the server may hold until `deadline`, with
+ * the `Preference-Applied` wait it answered with.
+ */
+export async function getRunWaited(
+  api: MonidAPI,
+  runId: string,
+  deadline: number,
+): Promise<WaitedAnswer<RunDetailResponse>> {
+  let info: { preferenceApplied?: number; tookMs: number } = { tookMs: 0 };
+  const result = await api.getRun(runId, {
+    wait: { until: deadline, onAnswer: (i) => { info = i; } },
+  });
+  return { result, ...info };
+}
